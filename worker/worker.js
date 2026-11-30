@@ -53,6 +53,15 @@ async function body(req) {
   } catch { return {}; }
 }
 
+// короткий журнал последних событий (без текста чеков) — для диагностики, KV cfg:log
+async function log(env, e) {
+  try {
+    const l = (await env.QUEUE.get('cfg:log', 'json')) || [];
+    l.push({ t: Date.now(), ...e });
+    await env.QUEUE.put('cfg:log', JSON.stringify(l.slice(-20)));
+  } catch {}
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
@@ -60,7 +69,7 @@ export default {
     const key = req.headers.get('X-Key') || url.searchParams.get('key') || '';
     let real = env.KEY || await env.QUEUE.get('cfg:key');
     if (!real && key.length >= 16) { await env.QUEUE.put('cfg:key', key); real = key; }
-    if (!real || key !== real) return json({ error: 'key' }, 401);
+    if (!real || key !== real) { if (url.pathname === '/add' && real) await log(env, { ev: 'add-denied', note: 'неверный ключ' }); return json({ error: 'key' }, 401); }
 
     if (url.pathname === '/rekey' && req.method === 'POST') {
       if (env.KEY) return json({ error: 'secret KEY is set, change it in Cloudflare' }, 409);
@@ -77,8 +86,9 @@ export default {
       const id = t.toString(36) + crypto.randomUUID().slice(0, 6);
       const item = { id, t, amount: String(b.amount ?? '').slice(0, 40), merchant: String(b.merchant ?? '').slice(0, 100) };
       if (b.text) item.text = String(b.text).slice(0, 6000);
-      if (!item.text && !amt(item.amount)) return json({ error: 'empty' }, 400);
+      if (!item.text && !amt(item.amount)) { await log(env, { ev: 'add-empty', note: 'пустой текст и сумма' }); return json({ error: 'empty' }, 400); }
       await env.QUEUE.put('tx:' + id, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 30 });
+      await log(env, { ev: 'add', kind: item.text ? 'чек' : 'apple pay', len: item.text ? item.text.length : 0, sum: item.text ? receiptAmt(item.text) : amt(item.amount) });
       return json({ ok: true, id });
     }
     if (url.pathname === '/summary' && req.method === 'POST') {
@@ -98,6 +108,7 @@ export default {
       sum.pend = { n: fresh.length, sum: fresh.reduce((s, it) => s + a(it), 0), items: fresh.map(it => ({ t: it.t, a: a(it) })) };
       return json(sum);
     }
+    if (url.pathname === '/log' && req.method === 'GET') return json((await env.QUEUE.get('cfg:log', 'json')) || []);
     if (url.pathname === '/list' && req.method === 'GET') {
       const list = await env.QUEUE.list({ prefix: 'tx:' });
       const items = (await Promise.all(list.keys.map(k => env.QUEUE.get(k.name, 'json')))).filter(Boolean);
@@ -107,6 +118,7 @@ export default {
       const b = await body(req);
       const ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : [];
       await Promise.all(ids.map(id => env.QUEUE.delete('tx:' + String(id))));
+      if (ids.length) await log(env, { ev: 'ack', n: ids.length });
       return json({ ok: true, deleted: ids.length });
     }
     return json({ error: 'not found' }, 404);

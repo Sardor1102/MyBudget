@@ -193,12 +193,12 @@ function apSync(force){
   return fetch(base+'/list',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){
     if(r.status===401)throw new Error('Неверный ключ');if(!r.ok)throw new Error('Ошибка сервера '+r.status);return r.json();
   }).then(function(j){
-    var items=(j&&j.items||[]).sort(function(a,b){return a.t-b.t}),seen={},rcSeen={},ids=[],added=0,wait=0;
+    var items=(j&&j.items||[]).sort(function(a,b){return a.t-b.t}),seen={},rcSeen={},ids=[],added=0,wait=0,dup=0;
     D.apSeen.forEach(function(id){seen[id]=1});D.rcSeen.forEach(function(k){rcSeen[k]=1});
     items.forEach(function(it){
       if(!it||!it.id)return;ids.push(it.id);if(seen[it.id])return;seen[it.id]=1;D.apSeen.push(it.id);
       var amt,mer,mk,t=+it.t||Date.now(),date=localDay(t),src='Apple Pay';
-      if(it.text){var rc=parseReceipt(it.text);if(rcSeen[rc.key]||rcNear(rc))return;rcSeen[rc.key]=1;D.rcSeen.push(rc.key);amt=rc.amount;mer=rc.mer;mk=rc.mk;src=rc.src;if(rc.t){t=rc.t;date=rc.date}}
+      if(it.text){var rc=parseReceipt(it.text);if(rcSeen[rc.key]||rcNear(rc)){dup++;return}rcSeen[rc.key]=1;D.rcSeen.push(rc.key);amt=rc.amount;mer=rc.mer;mk=rc.mk;src=rc.src;if(rc.t){t=rc.t;date=rc.date}}
       else{amt=parseAmt(it.amount);mer=String(it.merchant||'').trim().slice(0,80);mk=normM(mer);if(!(amt>0))return}
       var c=amt>0&&merCat(mk),nm=(mk&&D.mname[mk])||mer;
       if(mer&&c){D.tx.push({id:'ap'+it.id,type:'exp',date:date,amount:amt,cat:c,note:nm,memo:'',t:t,mer:mer,mk:mk,src:src});added++}
@@ -206,6 +206,7 @@ function apSync(force){
     });
     if(D.apSeen.length>500)D.apSeen=D.apSeen.slice(-500);if(D.rcSeen.length>500)D.rcSeen=D.rcSeen.slice(-500);
     D.ap.last=Date.now();D.ap.err=null;rebuild();flush();
+    if(dup&&!added&&!wait&&!UI.lock)toast(dup>1?'Эти чеки уже записаны':'Этот чек уже записан');
     if((added||wait)&&!UI.lock)toast('Оплаты: '+(added?'добавлено '+added:'')+(added&&wait?', ':'')+(wait?'ждут категорию '+wait:''));
     if(!UI.editor)render();
     if(ids.length)return fetch(base+'/ack',{method:'POST',headers:{'X-Key':key,'Content-Type':'application/json'},body:JSON.stringify({ids:ids})}).catch(function(){});
