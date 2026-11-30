@@ -10,6 +10,10 @@
 //   POST /rekey — замена ключа {key: новый} (с текущим ключом в X-Key)
 //   POST /summary — приложение кладёт короткую сводку для виджета (лимит, проценты категорий)
 //   GET  /summary — виджет забирает сводку; pend — оплаты из очереди, которых приложение ещё не видело
+//   GET  /sync/ver — номер версии синхронизации {v}
+//   GET  /sync     — зашифрованные данные {v, blob} (сервер их прочитать не может: ключ только на устройствах)
+//   POST /sync     — {base, blob}: сохранить, если base совпадает с текущей версией, иначе 409 {v}; {force:true} — перезаписать
+//   POST /sync/clear — удалить данные синхронизации
 // Каждый запрос — с заголовком X-Key: <ключ из настроек приложения>.
 // Неподтверждённые записи сами удаляются через 30 дней.
 
@@ -70,7 +74,7 @@ export default {
     const key = req.headers.get('X-Key') || url.searchParams.get('key') || '';
     let real = env.KEY || await env.QUEUE.get('cfg:key');
     if (!real && key.length >= 16) { await env.QUEUE.put('cfg:key', key); real = key; }
-    if (!real || key !== real) { if (real && !['/list', '/summary', '/log'].includes(url.pathname)) await log(env, { ev: 'denied', method: req.method, path: url.pathname.slice(0, 60), note: key ? 'неверный ключ' : 'нет ключа' }); return json({ error: 'key' }, 401); }
+    if (!real || key !== real) { if (real && !['/list', '/summary', '/log', '/sync', '/sync/ver'].includes(url.pathname)) await log(env, { ev: 'denied', method: req.method, path: url.pathname.slice(0, 60), note: key ? 'неверный ключ' : 'нет ключа' }); return json({ error: 'key' }, 401); }
 
     if (url.pathname === '/rekey' && req.method === 'POST') {
       if (env.KEY) return json({ error: 'secret KEY is set, change it in Cloudflare' }, 409);
@@ -108,6 +112,28 @@ export default {
       const a = it => amt(it.amount) || (it.text ? receiptAmt(it.text) : 0);
       sum.pend = { n: fresh.length, sum: fresh.reduce((s, it) => s + a(it), 0), items: fresh.map(it => ({ t: it.t, a: a(it) })) };
       return json(sum);
+    }
+    if (url.pathname === '/sync/ver' && req.method === 'GET') return json({ v: +(await env.QUEUE.get('sync:ver')) || 0 });
+    if (url.pathname === '/sync' && req.method === 'GET') {
+      const d = await env.QUEUE.get('sync:data', 'json');
+      return json(d || { v: 0, blob: null });
+    }
+    if (url.pathname === '/sync' && req.method === 'POST') {
+      const text = await req.text();
+      if (text.length > 20e6) return json({ error: 'too big' }, 413);
+      let b; try { b = JSON.parse(text); } catch { return json({ error: 'json' }, 400); }
+      if (typeof b.blob !== 'string' || !b.blob) return json({ error: 'blob' }, 400);
+      const cur = +(await env.QUEUE.get('sync:ver')) || 0;
+      if (!b.force && +b.base !== cur) return json({ error: 'conflict', v: cur }, 409);
+      const v = cur + 1;
+      await env.QUEUE.put('sync:data', JSON.stringify({ v, blob: b.blob, t: Date.now() }));
+      await env.QUEUE.put('sync:ver', String(v));
+      return json({ ok: true, v });
+    }
+    if (url.pathname === '/sync/clear' && req.method === 'POST') {
+      await env.QUEUE.delete('sync:data');
+      await env.QUEUE.put('sync:ver', String((+(await env.QUEUE.get('sync:ver')) || 0) + 1));
+      return json({ ok: true });
     }
     if (url.pathname === '/log' && req.method === 'GET') return json((await env.QUEUE.get('cfg:log', 'json')) || []);
     if (url.pathname === '/list' && req.method === 'GET') {
