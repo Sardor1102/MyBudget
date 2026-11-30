@@ -182,6 +182,15 @@ function parseReceipt(text){
   r.key=[r.src,r.date||'',r.t?hm(r.t):'',r.amount,tx?tx[1]:(r.no||'')].join('|');
   return r;
 }
+/* текст чека (из буфера обмена или с сервера) → операция или «Ждут категорию». Возвращает added | wait | dup | none */
+function ingestReceipt(text,t0,id){
+  var rc=parseReceipt(text);if(!(rc.amount>0)&&!rc.date)return 'none';
+  if(D.rcSeen.indexOf(rc.key)>=0||rcNear(rc))return 'dup';
+  D.rcSeen.push(rc.key);if(D.rcSeen.length>500)D.rcSeen=D.rcSeen.slice(-500);
+  var t=rc.t||t0||Date.now(),date=rc.t?rc.date:localDay(t),c=rc.amount>0&&merCat(rc.mk),nm=(rc.mk&&D.mname[rc.mk])||rc.mer;id=id||('rc'+newId());
+  if(rc.mer&&c){D.tx.push({id:'ap'+id,type:'exp',date:date,amount:rc.amount,cat:c,note:nm,memo:'',t:t,mer:rc.mer,mk:rc.mk,src:rc.src});return 'added'}
+  D.inbox.push({id:id,amount:rc.amount||0,mer:rc.mer,mk:rc.mk,src:rc.src,date:date,t:t});return 'wait';
+}
 /* та же покупка другим чеком (Paynet + налоговый): сумма та же, время ±3 мин */
 function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src&&x.src!=='Apple Pay'&&x.amount===rc.amount&&Math.abs((x.t||0)-rc.t)<=180000}return D.tx.some(n)||D.inbox.some(n)}
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
@@ -194,17 +203,17 @@ function apSync(force){
     if(r.status===401)throw new Error('Неверный ключ');if(!r.ok)throw new Error('Ошибка сервера '+r.status);return r.json();
   }).then(function(j){
     var items=(j&&j.items||[]).sort(function(a,b){return a.t-b.t}),seen={},rcSeen={},ids=[],added=0,wait=0,dup=0;
-    D.apSeen.forEach(function(id){seen[id]=1});D.rcSeen.forEach(function(k){rcSeen[k]=1});
+    D.apSeen.forEach(function(id){seen[id]=1});
     items.forEach(function(it){
       if(!it||!it.id)return;ids.push(it.id);if(seen[it.id])return;seen[it.id]=1;D.apSeen.push(it.id);
       var amt,mer,mk,t=+it.t||Date.now(),date=localDay(t),src='Apple Pay';
-      if(it.text){var rc=parseReceipt(it.text);if(rcSeen[rc.key]||rcNear(rc)){dup++;return}rcSeen[rc.key]=1;D.rcSeen.push(rc.key);amt=rc.amount;mer=rc.mer;mk=rc.mk;src=rc.src;if(rc.t){t=rc.t;date=rc.date}}
-      else{amt=parseAmt(it.amount);mer=String(it.merchant||'').trim().slice(0,80);mk=normM(mer);if(!(amt>0))return}
+      if(it.text){var st=ingestReceipt(it.text,t,it.id);if(st==='added')added++;else if(st==='wait')wait++;else if(st==='dup')dup++;return}
+      amt=parseAmt(it.amount);mer=String(it.merchant||'').trim().slice(0,80);mk=normM(mer);if(!(amt>0))return;
       var c=amt>0&&merCat(mk),nm=(mk&&D.mname[mk])||mer;
       if(mer&&c){D.tx.push({id:'ap'+it.id,type:'exp',date:date,amount:amt,cat:c,note:nm,memo:'',t:t,mer:mer,mk:mk,src:src});added++}
       else{D.inbox.push({id:it.id,amount:amt||0,mer:mer,mk:mk,src:src,date:date,t:t});wait++}
     });
-    if(D.apSeen.length>500)D.apSeen=D.apSeen.slice(-500);if(D.rcSeen.length>500)D.rcSeen=D.rcSeen.slice(-500);
+    if(D.apSeen.length>500)D.apSeen=D.apSeen.slice(-500);
     D.ap.last=Date.now();D.ap.err=null;rebuild();flush();
     if(dup&&!added&&!wait&&!UI.lock)toast(dup>1?'Эти чеки уже записаны':'Этот чек уже записан');
     if((added||wait)&&!UI.lock)toast('Оплаты: '+(added?'добавлено '+added:'')+(added&&wait?', ':'')+(wait?'ждут категорию '+wait:''));
@@ -524,7 +533,7 @@ function viewWelcome(){
 /* ================= operations ================= */
 function viewOps(){
   if(UI.search!==null)return viewSearch();
-  var h='<div class="topbar"><h1>Операции</h1><button class="icon solid" data-act="search" aria-label="Поиск">'+I.search+'</button></div>';
+  var h='<div class="topbar"><h1>Операции</h1><div class="tbtns"><button class="pill" data-act="paste-rc">'+svgI('receipt')+'<span>Чек</span></button><button class="icon solid" data-act="search" aria-label="Поиск">'+I.search+'</button></div></div>';
   h+='<div class="seg">'+seg('ov','days','По дням',UI.ov)+seg('ov','cal','Календарь',UI.ov)+seg('ov','months','По месяцам',UI.ov)+'</div>';
   if(D.inbox.length)h+=viewInbox();
   if(UI.ov==='months')return wrap(h+viewMonths());
@@ -929,20 +938,19 @@ function viewAp(){
   return wrap(h);
 }
 function rcGuide(){
-  var open=UI.rcHelp!=null?UI.rcHelp:!!apBase()&&!D.rcSeen.length,url=apBase(),add=url?url+'/add':'адрес сервера + /add';
-  var h='<div class="card guide"><button class="navrow gtoggle" data-act="rc-help"><span><b>Чеки Payme, Paynet и налоговые</b><span class="small">Команда «В бюджет» в меню «Поделиться» · ~5 минут</span></span>'+(open?I.down:I.r)+'</button>';
+  var open=UI.rcHelp!=null?UI.rcHelp:!D.rcSeen.length;
+  var h='<div class="card guide"><button class="navrow gtoggle" data-act="rc-help"><span><b>Чеки Payme, Paynet и налоговые</b><span class="small">Команда «В бюджет» + кнопка «Чек» · ~2 минуты</span></span>'+(open?I.down:I.r)+'</button>';
   if(!open)return h+'</div>';
-  if(!url)return h+'<p class="small">Сначала подключи сервер — шаг 1 ниже, в «Как подключить».</p></div>';
   function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
-  h+='<p class="small">После оплаты в Payme или Paynet нажми «Поделиться» на чеке → «В бюджет». Сумма, дата и магазин распознаются на телефоне; дальше — как с Apple Pay: знакомый магазин записывается сам, новый ждёт категорию. У Paynet в чеке нет названия магазина — он запоминается по номеру терминала, а название можно вписать в «Заметку».</p><p class="small"><b>Налоговый чек</b> (QR на бумажном чеке или ссылка в чеке Paynet) — сделай скриншот страницы чека и поделись им через «В бюджет». В магазине там видно название; при оплате через Paynet/Payme/Click — только ИНН продавца, он запомнится так же, как терминал. Если отправить и чек Paynet, и налоговый чек одной покупки — запишется один раз.</p>';
+  h+='<p class="small">Скриншот чека → «Поделиться» → «В бюджет»: iPhone распознаёт текст и копирует его. Потом в «Операциях» нажмите кнопку <b>«Чек»</b> рядом с поиском — чек вставится из буфера. Сумма, дата и магазин берутся из чека; знакомый магазин записывается сам, новый ждёт категорию. Интернет и сервер для этого не нужны.</p>';
   h+='<ol class="steps">'+
-    st('«Команды» → вкладка «Команды» → «+»','Вверху назови команду «В бюджет».')+
-    st('Включи меню «Поделиться»','Нажми «ⓘ» внизу → включи «Показывать в меню „Поделиться“». В «Типах» оставь «Изображения» и «PDF».')+
-    st('Действие «Извлечь текст из изображения»','«Добавить действие» → поиск «текст из изображения». На входе — «Ввод команды».')+
-    st('Действие «Получить содержимое URL»','URL:<div class="copyrow"><code>'+esc(add)+'</code><button class="btn sm ghost" data-act="ap-copyurl">Скопировать</button></div>«›» → Метод <b>POST</b> · Заголовок <code>X-Key</code> — ключ доступа выше · Тело запроса <b>JSON</b>, поле «Текст»: ключ <code>text</code>, значение — переменная «Текст» (результат предыдущего действия).')+
-    st('По желанию — «Показать уведомление»','Текст «Отправлено в бюджет», чтобы видеть, что чек ушёл.')+
-    st('Проверь','Открой чек в Payme → «Поделиться» → «В бюджет». Открой приложение — чек появится вверху «Операций».')+
-    '</ol><p class="small">Если команда пишет ошибку на PDF — сделай скриншот чека и поделись скриншотом: с картинкой работает всегда. Один и тот же чек дважды не запишется.</p>';
+    st('«Команды» → «+»','Назовите команду «В бюджет».')+
+    st('«ⓘ» → включите «На странице экспорта»','Это показ в меню «Поделиться».')+
+    st('Действие «Извлечь текст из изображения»','Поиск «текст из изображения». На входе — «Входные данные команды».')+
+    st('Действие «Скопировать в буфер обмена»','Поиск «буфер». На входе — «Текст с изображения» (подставится сам).')+
+    st('По желанию — «Показать уведомление»','Текст «Чек скопирован — откройте Бюджет → кнопка Чек».')+
+    st('Как пользоваться','Скриншот чека → нажмите на миниатюру → «Поделиться» → «В бюджет» → откройте «Мой бюджет» → «Операции» → кнопка «Чек» → «Вставить».')+
+    '</ol><p class="small">У Paynet и оплат через агрегаторы в чеке нет названия магазина — он запоминается по терминалу или ИНН, название можно вписать в «Заметку». Один и тот же чек дважды не запишется.</p>';
   return h+'</div>';
 }
 function apGuide(){
@@ -1285,6 +1293,16 @@ var A={
   'search-close':function(){UI.search=null},
   add:function(el){var d=el.dataset.date||(UI.tab==='ops'&&UI.ov==='cal'&&UI.calSel?UI.calSel:today());openEditor({date:d});UI.sheet=null;return 'ov'},
   'edit-tx':function(el){openEditor({id:el.dataset.id});return 'ov'},
+  'paste-rc':function(){
+    if(!navigator.clipboard||!navigator.clipboard.readText){toast('Буфер недоступен в этом браузере');return}
+    navigator.clipboard.readText().then(function(txt){
+      txt=String(txt||'');if(txt.trim().length<10){toast('В буфере нет чека — сначала «Поделиться» → «В бюджет»');return}
+      var st=ingestReceipt(txt.slice(0,6000),Date.now());
+      if(st==='none'){toast('В буфере не похоже на чек');return}
+      if(st==='dup'){toast('Этот чек уже записан');return}
+      rebuild();persist();toast(st==='added'?'Чек записан':'Чек ждёт категорию');if(!UI.editor)render();
+    },function(){toast('Нужно разрешить вставку из буфера')});
+  },
   'inbox-open':function(el){openEditor({inbox:el.dataset.id});return 'ov'},
   'ap-save':function(){var u=String(draft('ap-url',D.ap.url||'')).trim();if(u&&!/^https:\/\/[^\s/]+/.test(u)){toast('Адрес должен начинаться с https://');return}D.ap.url=u;D.ap.err=null;D.ap.last=null;delete UI.d['ap-url'];persist();if(u){toast('Проверяю…');apSync(true)}else toast('Отключено')},
   'ap-sync':function(){toast('Проверяю…');apSync(true)},
