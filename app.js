@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.1'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -56,7 +56,7 @@ function cap(s){return s?s.charAt(0).toUpperCase()+s.slice(1):s}
 var D=null; /* data */
 var UI={tab:'ops',ov:'days',month:mkOf(today()),year:+today().slice(0,4),calSel:null,search:null,
   sp:'month',sAnchor:today(),sType:'exp',sCat:null,sShop:null,
-  rp:'pl',rPer:'month',rAnchor:today(),rCmp:'prev',rSubs:true,rType:'all',rSort:null,rFrom:null,rTo:null,
+  rp:'pl',rPer:'month',rAnchor:today(),rSort:null,rFrom:null,rTo:null,
   lv:'today',hist:null,sheet:null,editor:null,catEdit:null,setView:null,catType:'exp',
   d:{},pending:null,pendingKind:null,resetArm:false,loaded:false,focusK:null,lastDay:null,dismiss:{}};
 var C={cat:{},byDate:{},top:{}};
@@ -1164,6 +1164,14 @@ var RP=[['pl','Доходы и расходы'],['dyn','Динамика по м
 function shiftY(d,k){var p=P(d);return ds(p.y+k,p.m,Math.min(p.d,dim(p.y+k,p.m)))}
 function fmtD(d){var p=P(d);return pad(p.d)+'.'+pad(p.m)+'.'+p.y}
 function qStart(mk){var m=+mk.slice(5);return mk.slice(0,5)+pad(m-(m-1)%3)}
+/* настройки каждого отчёта — localStorage budget-rp {отчёт:{cmp,subs,cats,hide,months,show,heat,type,q,min,minN,days}} */
+var RPC=null;
+function rpc(){if(!RPC){try{RPC=JSON.parse(localStorage.getItem('budget-rp')||'{}')||{}}catch(e){RPC={}}}return RPC[UI.rp]||(RPC[UI.rp]={})}
+function rpcSave(){try{localStorage.setItem('budget-rp',JSON.stringify(RPC))}catch(e){}}
+function rpCmp(){return rpc().cmp||'prev'}
+function rpSubs(){return rpc().subs!==false}
+function rpCats(){var s=rpc().cats;return s&&s.length?s:null}
+function rpOK(t){var s=rpCats();return !s||s.indexOf(topId(t.cat))>=0}
 function rpPeriod(){
   var a=UI.rAnchor,p=UI.rPer,from,to,title;
   if(p==='custom'){from=UI.rFrom||mkOf(today())+'-01';to=UI.rTo||today();if(to<from){var x=from;from=to;to=x}title=fmtD(from)+' – '+fmtD(to)}
@@ -1171,7 +1179,7 @@ function rpPeriod(){
   else if(p==='quarter'){var qs=qStart(mkOf(a));from=qs+'-01';to=mRange(addMonths(qs,2)).to;title=(Math.floor((+qs.slice(5)-1)/3)+1)+'-й квартал '+qs.slice(0,4)}
   else{var r=mRange(mkOf(a));from=r.from;to=r.to;title=mTitle(mkOf(a))}
   var n=diff(from,to)+1,cf,ct,cn;
-  if(UI.rCmp==='yoy'){cf=shiftY(from,-1);ct=shiftY(to,-1);cn='год назад'}
+  if(rpCmp()==='yoy'){cf=shiftY(from,-1);ct=shiftY(to,-1);cn='год назад'}
   else if(p==='month'){var pm=mRange(addMonths(mkOf(from),-1));cf=pm.from;ct=pm.to;cn='прошлый месяц'}
   else if(p==='quarter'){cf=addMonths(mkOf(from),-3)+'-01';ct=addDays(from,-1);cn='прошлый квартал'}
   else if(p==='year'){cf=shiftY(from,-1);ct=shiftY(to,-1);cn='прошлый год'}
@@ -1179,20 +1187,20 @@ function rpPeriod(){
   var t=today(),upto=to<t?to:t,open=to>=t&&from<=t;
   /* текущий период сравниваем с тем же числом дней: 1–21 ноября против 1–21 октября */
   if(open&&p!=='custom'){var ce=addDays(cf,diff(from,t));if(ce<ct)ct=ce}
-  if(open&&p==='custom'&&UI.rCmp!=='yoy'){ct=addDays(from,-1);cf=addDays(from,-(diff(from,t)+1));cn='столько же дней до начала'}
-  if(open&&p==='custom'&&UI.rCmp==='yoy')ct=shiftY(t,-1);
+  if(open&&p==='custom'&&rpCmp()!=='yoy'){ct=addDays(from,-1);cf=addDays(from,-(diff(from,t)+1));cn='столько же дней до начала'}
+  if(open&&p==='custom'&&rpCmp()==='yoy')ct=shiftY(t,-1);
   return{from:from,to:to,title:title,n:n,cf:cf,ct:ct,cn:cn,ctitle:fmtD(cf)+' – '+fmtD(ct),upto:upto,days:Math.max(1,diff(from,upto)+1),open:to>=t&&from<=t};
 }
 /* месяцы для помесячных отчётов: год → его 12 месяцев; свой период → его месяцы (до 24); иначе 12 месяцев по конец периода */
 function rpMonths(R){
   var out=[],a,b;
   if(UI.rPer==='year'){for(var m=1;m<=12;m++)out.push(R.from.slice(0,4)+'-'+pad(m));return out}
-  if(UI.rPer==='custom'){a=mkOf(R.from);b=mkOf(R.to)}else{b=mkOf(R.to);a=addMonths(b,-11)}
+  if(UI.rPer==='custom'){a=mkOf(R.from);b=mkOf(R.to)}else{b=mkOf(R.to);a=addMonths(b,-((+rpc().months||12)-1))}
   for(var k=a;k<=b;k=addMonths(k,1))out.push(k);return out.slice(-24);
 }
-function rpAgg(from,to){
+function rpAgg(from,to,f){
   var r={own:{},top:{},cnt:{},inc:0,exp:0,nxo:0,nxi:0,nI:0,nE:0};
-  D.tx.forEach(function(t){if(t.date<from||t.date>to)return;var a=t.amount;
+  D.tx.forEach(function(t){if(t.date<from||t.date>to||f&&!rpOK(t))return;var a=t.amount;
     if(isNX(t.cat)){if(t.type==='exp')r.nxo+=a;else r.nxi+=a;return}
     var tp=topId(t.cat);r.own[t.cat]=(r.own[t.cat]||0)+a;r.top[tp]=(r.top[tp]||0)+a;r.cnt[tp]=(r.cnt[tp]||0)+1;
     if(t.type==='inc'){r.inc+=a;r.nI++}else{r.exp+=a;r.nE++}});
@@ -1210,7 +1218,7 @@ function spark(vals,color){var mx=Math.max.apply(null,vals.concat([1])),n=vals.l
 
 /* 1. Доходы и расходы (отчёт о результатах) */
 function rpPL(R){
-  var cur=rpAgg(R.from,R.to),cmp=rpAgg(R.cf,R.ct),em=mkOf(R.upto),am=addMonths(em,-11)+'-01',avg=rpAgg(am,R.upto),mn={};
+  var cur=rpAgg(R.from,R.to,1),cmp=rpAgg(R.cf,R.ct,1),em=mkOf(R.upto),am=addMonths(em,-11)+'-01',avg=rpAgg(am,R.upto,1),mn={};
   D.tx.forEach(function(t){if(t.date>=am&&t.date<=R.upto)mn[mkOf(t.date)]=1});var nm=Math.max(1,Object.keys(mn).length);
   var cols=[{h:'Статья'},{h:R.title,a:'r'},{h:'Сравнение',a:'r'},{h:'Изменение',a:'r'},{h:'Изм., %',a:'r'},{h:'Доля',a:'r'},{h:'Операций',a:'r'},{h:'Ср. за месяц (12 мес.)',a:'r'}],rows=[];
   function sec(type,label,total,ctotal,atotal){
@@ -1219,7 +1227,7 @@ function rpPL(R){
     Object.keys(ids).sort(function(a,b){return (cur.top[b]||0)-(cur.top[a]||0)||(avg.top[b]||0)-(avg.top[a]||0)}).forEach(function(id){
       var v=cur.top[id]||0,pv=cmp.top[id]||0;
       rows.push({k:'',act:'rp-cat',val:id,c:[{t:'<i class="rdot" style="background:'+colorOf(id)+'"></i>'+esc(catNm(id)),v:catNm(id)},cM(v),cM(pv)].concat(cD(v,pv,bad)).concat([cP(total&&v?v/total*100:null),{t:cur.cnt[id]?String(cur.cnt[id]):'',v:cur.cnt[id]||0},cM((avg.top[id]||0)/nm)])});
-      if(!UI.rSubs)return;var ss=subs(id,true).map(function(s){return s.id}).filter(function(s){return cur.own[s]||cmp.own[s]||avg.own[s]});if(!ss.length)return;
+      if(!rpSubs())return;var ss=subs(id,true).map(function(s){return s.id}).filter(function(s){return cur.own[s]||cmp.own[s]||avg.own[s]});if(!ss.length)return;
       if(cur.own[id]||cmp.own[id]||avg.own[id])ss.push(id);
       ss.sort(function(a,b){return (cur.own[b]||0)-(cur.own[a]||0)}).forEach(function(s){var sv=cur.own[s]||0,sp=cmp.own[s]||0;
         rows.push({k:'sub',c:[cT(s===id?'без подкатегории':catNm(s)),cM(sv),cM(sp)].concat(cD(sv,sp,bad)).concat([cP(total&&sv?sv/total*100:null),{t:'',v:''},cM((avg.own[s]||0)/nm)])})});
@@ -1235,35 +1243,35 @@ function rpPL(R){
   if(cur.nxo||cur.nxi||cmp.nxo||cmp.nxi){rows.push({k:'grp',c:[cT('ВЛОЖЕНИЯ (не расходы)'),{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''}]});
     rows.push({k:'sub',c:[cT('Вложено'),cM(cur.nxo),cM(cmp.nxo)].concat(cD(cur.nxo,cmp.nxo,false)).concat([{t:'',v:''},{t:'',v:''},cM(avg.nxo/nm)])});
     rows.push({k:'sub',c:[cT('Возвращено'),cM(cur.nxi),cM(cmp.nxi)].concat(cD(cur.nxi,cmp.nxi,false)).concat([{t:'',v:''},{t:'',v:''},cM(avg.nxi/nm)])})}
-  cols[2].h='Сравнение: '+R.cn;
+  cols[2].h='Сравнение: '+R.cn;if(rpCmp()==='none')cols[2].off=cols[3].off=cols[4].off=true;
   var k=[['Доходы',fmt(cur.inc),'pos',dl(cur.inc,cmp.inc,false)],['Расходы',fmt(cur.exp),'',dl(cur.exp,cmp.exp,true)],['Чистый результат',fmtS(net),cls(net),dl(net,pnet,false)],['Норма сбережений',sr==null?'—':Math.round(sr)+'%','',psr!=null&&sr!=null?fmtPP(sr-psr)+' к сравнению':''],['Расход в день',fmt(cur.exp/R.days),'',R.days+' '+plural(R.days,'день','дня','дней')+(R.open?' по сегодня':'')],['Операций',String(cur.nI+cur.nE),'',cur.nE+' расх. · '+cur.nI+' дох.']];
   return{kpi:k,tables:[{title:'Отчёт о доходах и расходах',note:'Сравнение — '+R.ctitle+'. «Ср. за месяц» — за 12 месяцев по '+mTitle(em).toLowerCase()+' (месяцы с операциями: '+nm+'). Вложения не входят ни в доходы, ни в расходы.',cols:cols,rows:rows}]};
-  function dl(a,b,bad){if(!b)return '';var p=Math.round((a-b)/Math.abs(b)*100);return '<span class="'+(!p?'':(p>0)===bad?'neg':'pos')+'">'+(p>0?'▲ +':p<0?'▼ ':'')+p+'%</span> к сравнению'}
+  function dl(a,b,bad){if(!b||rpCmp()==='none')return '';var p=Math.round((a-b)/Math.abs(b)*100);return '<span class="'+(!p?'':(p>0)===bad?'neg':'pos')+'">'+(p>0?'▲ +':p<0?'▼ ':'')+p+'%</span> к сравнению'}
 }
 function fmtPP(v){v=Math.round(v*10)/10;return (v>0?'+':v<0?'−':'')+String(Math.abs(v)).replace('.',',')+' п.п.'}
 
 /* 2. Динамика по месяцам (сводная таблица) */
 function rpDyn(R){
-  var ms=rpMonths(R),t=today(),A=ms.map(function(mk){var r=mRange(mk);return mk+'-01'>t?null:rpAgg(r.from,r.to)}),live=A.filter(function(a){return a}).length||1;
+  var ms=rpMonths(R),t=today(),SH=rpc().show||'all',HT=rpc().heat!==false,A=ms.map(function(mk){var r=mRange(mk);return mk+'-01'>t?null:rpAgg(r.from,r.to,1)}),live=A.filter(function(a){return a}).length||1;
   var cols=[{h:'Статья'}].concat(ms.map(function(mk){return{h:MONS[+mk.slice(5)-1]+(ms.length>12||mk.slice(0,4)!==ms[ms.length-1].slice(0,4)?' '+mk.slice(2,4):''),a:'r'}})).concat([{h:'Итого',a:'r'},{h:'Среднее',a:'r'},{h:'Доля',a:'r'},{h:'Тренд',a:'r'}]),rows=[];
   function line(label,get,o){o=o||{};var vals=A.map(function(a){return a?get(a):null}),tot=vals.reduce(function(s,v){return s+(v||0)},0),mx=Math.max.apply(null,vals.map(function(v){return Math.abs(v||0)}).concat([1]));
     var cells=vals.map(function(v){if(v==null)return{t:'',v:''};var c=cM(v,{sign:o.sign});if(o.heat&&v)c.bg='color-mix(in srgb,'+o.heat+' '+Math.round(6+34*Math.abs(v)/mx)+'%,transparent)';return c});
     rows.push({k:o.k||'',act:o.act,val:o.val,c:[o.label||cT(label)].concat(cells).concat([cM(tot,{sign:o.sign}),cM(tot/live,{sign:o.sign}),o.share!=null?cP(o.share):{t:'',v:''},{t:spark(vals.map(function(v){return Math.max(0,v||0)}),o.color||'var(--muted)'),v:''}])});return tot}
-  ['inc','exp'].forEach(function(type){
+  ['inc','exp'].filter(function(x){return SH==='all'||SH===x}).forEach(function(type){
     var T=A.reduce(function(s,a){return s+(a?a[type]:0)},0);
     line(type==='inc'?'ДОХОДЫ':'РАСХОДЫ',function(a){return a[type]},{k:'grp',color:type==='inc'?'var(--inc)':'var(--exp)',share:100});
     var ids={};A.forEach(function(a){if(a)Object.keys(a.top).forEach(function(id){var c=C.cat[id];if((c?c.type:'exp')===type)ids[id]=1})});
     var tt={};Object.keys(ids).forEach(function(id){tt[id]=A.reduce(function(s,a){return s+(a&&a.top[id]||0)},0)});
     Object.keys(ids).sort(function(a,b){return tt[b]-tt[a]}).forEach(function(id){
-      line(catNm(id),function(a){return a.top[id]||0},{label:{t:'<i class="rdot" style="background:'+colorOf(id)+'"></i>'+esc(catNm(id)),v:catNm(id)},heat:type==='exp'?colorOf(id):'var(--inc)',color:colorOf(id),share:T?tt[id]/T*100:null,act:'rp-cat',val:id});
-      if(!UI.rSubs)return;var ss=subs(id,true).map(function(s){return s.id}).filter(function(s){return A.some(function(a){return a&&a.own[s]})});if(!ss.length)return;
+      line(catNm(id),function(a){return a.top[id]||0},{label:{t:'<i class="rdot" style="background:'+colorOf(id)+'"></i>'+esc(catNm(id)),v:catNm(id)},heat:HT?(type==='exp'?colorOf(id):'var(--inc)'):null,color:colorOf(id),share:T?tt[id]/T*100:null,act:'rp-cat',val:id});
+      if(!rpSubs())return;var ss=subs(id,true).map(function(s){return s.id}).filter(function(s){return A.some(function(a){return a&&a.own[s]})});if(!ss.length)return;
       if(A.some(function(a){return a&&a.own[id]}))ss.push(id);
       ss.forEach(function(s){line(s===id?'без подкатегории':catNm(s),function(a){return a.own[s]||0},{k:'sub',share:T?A.reduce(function(x,a){return x+(a&&a.own[s]||0)},0)/T*100:null})})});
   });
-  line('САЛЬДО',function(a){return a.inc-a.exp},{k:'tot',sign:true});
+  if(SH==='all'){line('САЛЬДО',function(a){return a.inc-a.exp},{k:'tot',sign:true});
   var run=0;rows.push({k:'',c:[cT('Сальдо нарастающим итогом')].concat(A.map(function(a){if(!a)return{t:'',v:''};run+=a.inc-a.exp;return cM(run,{sign:true})})).concat([{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''}])});
   rows.push({k:'',c:[cT('Норма сбережений')].concat(A.map(function(a){return a&&a.inc?cP((a.inc-a.exp)/a.inc*100,{c:cls(a.inc-a.exp)}):{t:a?'—':'',v:''}})).concat([{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''}])});
-  rows.push({k:'',c:[cT('Операций')].concat(A.map(function(a){return a?{t:String(a.nI+a.nE),v:a.nI+a.nE}:{t:'',v:''}})).concat([{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''}])});
+  rows.push({k:'',c:[cT('Операций')].concat(A.map(function(a){return a?{t:String(a.nI+a.nE),v:a.nI+a.nE}:{t:'',v:''}})).concat([{t:'',v:''},{t:'',v:''},{t:'',v:''},{t:'',v:''}])})}
   return{kpi:null,tables:[{title:'Динамика по месяцам',note:mTitle(ms[0])+' – '+mTitle(ms[ms.length-1]).toLowerCase()+'. Цвет ячейки — доля от максимума строки. «Среднее» — по прошедшим месяцам ('+live+').',cols:cols,rows:rows,wide:true}]};
 }
 
@@ -1301,6 +1309,7 @@ function rpLim(R){
   rows.push({k:'tot',c:[cT('ВСЕГО'),{t:String(S.d),v:S.d},{t:'',v:''},{t:'',v:''},{t:'',v:''},cM(S.s),{t:'',v:''},cP(S.b?S.s/S.b*100:null),{t:String(S.ok),v:S.ok},{t:String(S.ov),v:S.ov},{t:String(S.na),v:S.na},cM(S.s/Math.max(1,S.d-S.na)),{t:'',v:''}]});
   var dcols=[{h:'Дата'},{h:'День'},{h:'Лимит дня',a:'r'},{h:'Остатки на начало',a:'r'},{h:'Доступно',a:'r'},{h:'Потрачено',a:'r'},{h:'Остаток на конец',a:'r'},{h:'Трат',a:'r'},{h:'Статус'}],drows=[];
   all.forEach(function(p){p.rows.forEach(function(r){if(r.date<R.from||r.date>R.to||r.date>t)return;var n=(C.byDate[r.date]||[]).filter(function(x){return x.type==='exp'&&counts(x.cat)}).length,st=r.spent===null?['не внесено','muted']:r.spent<=r.lim?['в лимите','pos']:['перерасход','neg'];
+    var DF=rpc().days||'all';if(DF==='ov'&&!(r.spent!==null&&r.spent>r.lim)||DF==='na'&&r.spent!==null)return;
     drows.push({act:'open-day',val:r.date,c:[cT(fmtD(r.date)),cT(WD[wdi(r.date)]),cM(r.lim),cM(r.carry,{sign:true}),cM(r.lim+r.carry,{c:r.lim+r.carry<0?'neg':''}),r.spent===null?{t:'—',v:''}:cM(r.spent),cM(r.rest,{sign:true}),{t:n?String(n):'',v:n},cT(st[0],{c:st[1]})]})})});
   var cp=locate(all,t).cur;
   return{kpi:cp?[['Период',range(cp),'',''],['Бюджет',fmt(cp.limit),'',fmt(cp.rows[0].lim)+' в день'],['Потрачено',fmt(cp.spent),'',''],['Осталось на период',fmt(cp.final),cls(cp.final),''],['Дней в лимите',S.ok+' из '+(S.ok+S.ov),'','за всё время']]:null,
@@ -1310,14 +1319,14 @@ function rpLim(R){
 /* 5. Места покупок */
 function rpShops(R){
   var m={},cm={},noKey=0,noKeyS=0,tot=0;
-  D.tx.forEach(function(t){if(!isExp(t))return;var k=placeKey(t);
+  var MN=+rpc().minN||1;D.tx.forEach(function(t){if(!isExp(t)||!rpOK(t))return;var k=placeKey(t);
     if(t.date>=R.cf&&t.date<=R.ct&&k)cm[k]=(cm[k]||0)+t.amount;
     if(t.date<R.from||t.date>R.to)return;tot+=t.amount;if(!k){noKey++;noKeyS+=t.amount;return}
     var x=m[k]||(m[k]={name:placeName(t),n:0,s:0,mn:Infinity,mx:0,f:t.date,l:t.date,cats:{}});x.n++;x.s+=t.amount;x.mn=Math.min(x.mn,t.amount);x.mx=Math.max(x.mx,t.amount);if(t.date<x.f)x.f=t.date;if(t.date>=x.l){x.l=t.date;x.name=placeName(t)}var tp=topId(t.cat);x.cats[tp]=(x.cats[tp]||0)+1});
   var cols=[{h:'Место'},{h:'Категория'},{h:'Покупок',a:'r'},{h:'Сумма',a:'r'},{h:'Доля',a:'r'},{h:'Средний чек',a:'r'},{h:'Мин.',a:'r'},{h:'Макс.',a:'r'},{h:'Первая',a:'r'},{h:'Последняя',a:'r'},{h:'Сравнение',a:'r'},{h:'Изм., %',a:'r'}];
   var rows=Object.keys(m).map(function(k){var x=m[k],tc=Object.keys(x.cats).sort(function(a,b){return x.cats[b]-x.cats[a]})[0],pv=cm[k]||0,d=cD(x.s,pv,true);
     return{act:'sshop-r',val:k,c:[cT(x.name),{t:'<i class="rdot" style="background:'+colorOf(tc)+'"></i>'+esc(catNm(tc)),v:catNm(tc)},{t:String(x.n),v:x.n},cM(x.s),cP(tot?x.s/tot*100:null),cM(x.s/x.n),cM(x.mn),cM(x.mx),{t:fmtD(x.f),v:x.f},{t:fmtD(x.l),v:x.l},cM(pv),d[1]]}});
-  rows.sort(function(a,b){return b.c[3].v-a.c[3].v});
+  rows=rows.filter(function(r){return r.c[2].v>=MN});rows.sort(function(a,b){return b.c[3].v-a.c[3].v});if(rpCmp()==='none')cols[10].off=cols[11].off=true;
   var keyS=tot-noKeyS;
   return{kpi:[['Мест',String(rows.length),'',''],['Сумма по местам',fmt(keyS),'',tot?Math.round(keyS/tot*100)+'% всех расходов':''],['Без места',fmt(noKeyS),'',noKey+' '+plural(noKey,'операция','операции','операций')+' без заметки и магазина'],['Топ-5 мест',tot?Math.round(rows.slice(0,5).reduce(function(a,r){return a+r.c[3].v},0)/tot*100)+'%':'—','','доля в расходах']],
     tables:[{title:'Места покупок',note:'Место — магазин из Apple Pay или чека, иначе заметка к расходу. Сравнение — '+R.ctitle+'. Нажмите на строку — история цены. Нажмите на заголовок — сортировка.',cols:cols,rows:rows,sort:true}]};
@@ -1325,7 +1334,9 @@ function rpShops(R){
 
 /* 6. Журнал операций */
 function rpLedger(R){
-  var tf=UI.rType,list=D.tx.filter(function(t){return t.date>=R.from&&t.date<=R.to&&(tf==='all'||(tf==='nx'?isNX(t.cat):t.type===tf&&!isNX(t.cat)))});
+  var c0=rpc(),tf=c0.type||'all',q=String(c0.q||'').trim().toLowerCase(),mn=+c0.min||0;
+  var list=D.tx.filter(function(t){if(t.date<R.from||t.date>R.to||!rpOK(t)||t.amount<mn)return false;if(tf!=='all'&&(tf==='nx'?!isNX(t.cat):t.type!==tf||isNX(t.cat)))return false;
+    return !q||[t.note,t.memo,t.mer,catLabel(t.cat)].join(' ').toLowerCase().indexOf(q)>=0});
   var inc=0,exp=0;list.forEach(function(t){if(isInc(t))inc+=t.amount;else if(isExp(t))exp+=t.amount});
   var cols=[{h:'Дата'},{h:'Время'},{h:'Тип'},{h:'Категория'},{h:'Подкатегория'},{h:'Заметка'},{h:'Описание'},{h:'Источник'},{h:'В лимите'},{h:'Сумма',a:'r'}];
   var rows=list.slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(b.t||0)-(a.t||0)}).map(function(t){var c=C.cat[t.cat],tp=topId(t.cat),x=isNX(t.cat),sub=c&&c.parent?splitName(c.name).label:'';
@@ -1339,40 +1350,67 @@ function rpLedger(R){
 /* рендер */
 function rpSorted(tb,ti){var s=UI.rSort;if(!tb.sort||!s||s.t!==ti)return tb.rows;var i=s.i,d=s.d;
   return tb.rows.slice().sort(function(a,b){var x=a.c[i].v,y=b.c[i].v;if(x===''||x==null)return 1;if(y===''||y==null)return -1;return (typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'ru'))*d})}
+function rpVis(tb,ti){var hd=rpc().hide||{};return tb.cols.map(function(c,i){return i}).filter(function(i){return !tb.cols[i].off&&!hd[ti+':'+i]})}
 function rpTable(tb,ti){
-  var rows=rpSorted(tb,ti),lim=tb.limit||rows.length,s=UI.rSort;
+  var rows=rpSorted(tb,ti),lim=tb.limit||rows.length,s=UI.rSort,vis=rpVis(tb,ti);
   var h='<div class="card rcard"><div class="rhead"><h3>'+esc(tb.title)+'</h3></div>'+(tb.note?'<p class="small rnote">'+esc(tb.note)+'</p>':'')+
-    '<div class="rtw"><table class="rt'+(tb.wide?' wide':'')+'"><thead><tr>'+tb.cols.map(function(c,i){var on=s&&s.t===ti&&s.i===i;return '<th class="'+(c.a==='r'?'r':'')+(tb.sort?' srt':'')+'"'+(tb.sort?' data-act="rp-sort" data-val="'+ti+':'+i+'"':'')+'>'+esc(c.h)+(on?(s.d>0?' ▲':' ▼'):'')+'</th>'}).join('')+'</tr></thead><tbody>';
+    '<div class="rtw"><table class="rt'+(tb.wide?' wide':'')+'"><thead><tr>'+vis.map(function(i){var c=tb.cols[i],on=s&&s.t===ti&&s.i===i;return '<th class="'+(c.a==='r'?'r':'')+(tb.sort?' srt':'')+'"'+(tb.sort?' data-act="rp-sort" data-val="'+ti+':'+i+'"':'')+'>'+esc(c.h)+(on?(s.d>0?' ▲':' ▼'):'')+'</th>'}).join('')+'</tr></thead><tbody>';
   rows.slice(0,lim).forEach(function(r){h+='<tr class="'+(r.k||'')+(r.act?' ra':'')+'"'+(r.act?' data-act="'+r.act+'"'+(r.val!=null?' data-val="'+esc(r.val)+'" data-date="'+esc(r.val)+'"':'')+(r.id?' data-id="'+esc(r.id)+'"':''):'')+'>'+
-    r.c.map(function(c,i){var a=tb.cols[i]&&tb.cols[i].a==='r';return '<td class="'+(a?'r ':'')+(c.c||'')+'"'+(c.bg?' style="background:'+c.bg+'"':'')+'>'+c.t+'</td>'}).join('')+'</tr>'});
-  if(!rows.length)h+='<tr><td colspan="'+tb.cols.length+'" class="muted">Нет данных</td></tr>';
+    vis.map(function(i){var c=r.c[i]||{t:'',v:''},a=tb.cols[i]&&tb.cols[i].a==='r';return '<td class="'+(a?'r ':'')+(c.c||'')+'"'+(c.bg?' style="background:'+c.bg+'"':'')+'>'+c.t+'</td>'}).join('')+'</tr>'});
+  if(!rows.length)h+='<tr><td colspan="'+vis.length+'" class="muted">Нет данных</td></tr>';
   return h+'</tbody></table></div></div>';
 }
 function rpBuild(){var R=rpPeriod(),f={pl:rpPL,dyn:rpDyn,cash:rpCash,lim:rpLim,shops:rpShops,ledger:rpLedger}[UI.rp]||rpPL;var o=f(R);o.R=R;return o}
 function viewReports(){
   var o=rpBuild(),R=o.R,name=(RP.filter(function(x){return x[0]===UI.rp})[0]||RP[0])[1],per=UI.rPer;
   var h='<div class="topbar">'+(DESK?'':'<button class="icon solid" data-act="rp-back" aria-label="Назад">'+I.back+'</button>')+'<h1>Отчёты</h1><div class="tbtns"><button class="pill" data-act="rp-csv" title="Скачать таблицу для Excel">'+svgI('receipt')+'<span>CSV</span></button>'+(DESK?'<button class="pill" data-act="rp-print" title="Печать или сохранение в PDF"><span>Печать / PDF</span></button>':'')+'</div></div>';
-  h+='<div class="rpctl"><div class="chips">'+RP.map(function(x){return '<button class="chip'+(UI.rp===x[0]?' on':'')+'" data-act="rp" data-val="'+x[0]+'">'+x[1]+'</button>'}).join('')+'</div>';
-  h+='<div class="rprow"><div class="seg">'+seg('rp-per','month','Месяц',per)+seg('rp-per','quarter','Квартал',per)+seg('rp-per','year','Год',per)+seg('rp-per','custom','Период',per)+'</div>';
-  if(per==='custom')h+='<div class="rdates"><input type="date" class="in" data-rp="from" value="'+R.from+'"><span>—</span><input type="date" class="in" data-rp="to" value="'+R.to+'"></div>';
-  else h+='<div class="navp rnav"><button class="icon" data-act="rp-nav" data-val="-1" aria-label="Назад">'+I.l+'</button><div class="ttl"><b>'+esc(R.title)+'</b></div><button class="icon" data-act="rp-nav" data-val="1" aria-label="Вперёд">'+I.r+'</button></div>';
-  if(UI.rp==='pl'||UI.rp==='shops')h+='<div class="seg">'+seg('rp-cmp','prev','К прошлому периоду',UI.rCmp)+seg('rp-cmp','yoy','К прошлому году',UI.rCmp)+'</div>';
-  if(UI.rp==='pl'||UI.rp==='dyn')h+='<label class="rchk"><button class="sw'+(UI.rSubs?' on':'')+'" data-act="rp-subs"></button>Подкатегории</label>';
-  if(UI.rp==='ledger')h+='<div class="seg">'+seg('rp-type','all','Все',UI.rType)+seg('rp-type','exp','Расходы',UI.rType)+seg('rp-type','inc','Доходы',UI.rType)+seg('rp-type','nx','Вложения',UI.rType)+'</div>';
-  h+='</div></div>';
-  h+='<div class="rptitle"><h2>'+esc(name)+'</h2><p class="small">Период: '+fmtD(R.from)+' – '+fmtD(R.to)+(R.open?' (данные по '+fmtD(R.upto)+')':'')+' · сформирован '+fmtD(today())+' '+hm(Date.now())+' · суммы в сумах</p></div>';
+  h+=rpSettings(o,R);
+  h+='<div class="rptitle"><h2>'+esc(name)+'</h2><p class="small">Период: '+fmtD(R.from)+' – '+fmtD(R.to)+(R.open?' (данные по '+fmtD(R.upto)+')':'')+(rpCats()&&UI.rp!=='cash'&&UI.rp!=='lim'?' · категории: '+esc(rpCats().map(catNm).join(', ')):'')+' · сформирован '+fmtD(today())+' '+hm(Date.now())+' · суммы в сумах</p></div>';
   if(o.empty)return wrap(h+'<div class="card"><p class="small" style="margin:0">'+esc(o.empty)+'</p></div>');
   if(o.kpi)h+='<div class="kpis">'+o.kpi.map(function(k){return '<div class="kpi"><span>'+esc(k[0])+'</span><b class="'+k[2]+'">'+esc(k[1])+'</b>'+(k[3]?'<em>'+k[3]+'</em>':'')+'</div>'}).join('')+'</div>';
   if(o.chart)h+='<div class="card"><h3>'+esc(o.chartTitle)+'</h3><div class="mt">'+o.chart+'</div></div>';
   o.tables.forEach(function(tb,i){h+=rpTable(tb,i)});
   return wrap(h);
 }
+/* панель «Настройки отчёта»: всё, что можно поменять, — подписанными строками прямо над отчётом */
+function rpSettings(o,R){
+  var c=rpc(),per=UI.rPer,r=UI.rp,fold=UI.rsFold==null?!DESK&&TOUCH:UI.rsFold;
+  function row(label,ctl){return '<div class="rsrow"><span class="rsl">'+label+'</span><div class="rsc">'+ctl+'</div></div>'}
+  function opt(key,val,label){var cur=c[key]==null?'':String(c[key]);return '<button class="'+(cur===String(val)?'on':'')+'" data-act="rp-set" data-key="'+key+'" data-val="'+val+'">'+label+'</button>'}
+  function segc(key,def,items){if(c[key]==null)c[key]=def;return '<div class="seg rseg">'+items.map(function(x){return opt(key,x[0],x[1])}).join('')+'</div>'}
+  var h='<div class="card rset"><div class="rsrow rshead"><b>Настройки отчёта</b><button class="link" data-act="rp-fold">'+(fold?'Все настройки':'Свернуть')+'</button></div>';
+  h+=row('Отчёт','<div class="chips">'+RP.map(function(x){return '<button class="chip'+(r===x[0]?' on':'')+'" data-act="rp" data-val="'+x[0]+'">'+x[1]+'</button>'}).join('')+'</div>');
+  var pc='<div class="seg rseg">'+seg('rp-per','month','Месяц',per)+seg('rp-per','quarter','Квартал',per)+seg('rp-per','year','Год',per)+seg('rp-per','custom','Свои даты',per)+'</div>';
+  pc+=per==='custom'?'<div class="rdates"><input type="date" class="in" data-rp="from" value="'+R.from+'"><span>—</span><input type="date" class="in" data-rp="to" value="'+R.to+'"></div>':
+    '<div class="navp rnav"><button class="icon" data-act="rp-nav" data-val="-1" aria-label="Назад">'+I.l+'</button><div class="ttl"><b>'+esc(R.title)+'</b></div><button class="icon" data-act="rp-nav" data-val="1" aria-label="Вперёд">'+I.r+'</button></div>';
+  h+=row('Период',pc);
+  if(fold)return h+'</div>';
+  if(r==='pl'||r==='shops')h+=row('Сравнить с',segc('cmp','prev',[['prev','прошлым периодом'],['yoy','прошлым годом'],['none','не сравнивать']])+(c.cmp!=='none'?'<p class="small rshint">'+fmtD(R.cf)+' – '+fmtD(R.ct)+(R.open?' — столько же дней, сколько прошло сейчас':'')+'</p>':''));
+  if(r==='pl'||r==='dyn')h+=row('Подробность',segc('subs',true,[[false,'только категории'],[true,'с подкатегориями']]));
+  if((r==='dyn'||r==='cash')&&per!=='year'&&per!=='custom')h+=row('Месяцев',segc('months',12,[[6,'6'],[12,'12'],[24,'24']]));
+  if(r==='dyn'){h+=row('Показывать',segc('show','all',[['all','доходы и расходы'],['exp','только расходы'],['inc','только доходы']]));h+=row('Подсветка',segc('heat',true,[[true,'по величине'],[false,'без цвета']]))}
+  if(r==='shops')h+=row('Покупок',segc('minN',1,[[1,'от 1'],[2,'от 2'],[3,'от 3'],[5,'от 5']]));
+  if(r==='lim')h+=row('Дни',segc('days','all',[['all','все'],['ov','с перерасходом'],['na','не внесённые']]));
+  if(r==='ledger'){h+=row('Тип',segc('type','all',[['all','все'],['exp','расходы'],['inc','доходы'],['nx','вложения']]));
+    h+=row('Найти','<input class="in wide" data-k="rpq" value="'+esc(c.q||'')+'" placeholder="заметка, описание, магазин или категория" autocomplete="off">');
+    h+=row('Сумма от','<input class="in wide" data-k="rpmin" data-money inputmode="numeric" value="'+(c.min?fmt(c.min):'')+'" placeholder="любая" autocomplete="off">')}
+  if(r!=='cash'&&r!=='lim'){var sel=rpCats()||[],types=r==='shops'?['exp']:['exp','inc'];
+    var cc='<div class="chips"><button class="chip'+(sel.length?'':' on')+'" data-act="rp-cats-all">Все</button>'+types.map(function(tp){return tops(tp).map(function(x){return '<button class="chip'+(sel.indexOf(x.id)>=0?' on':'')+'" data-act="rp-cat-t" data-val="'+x.id+'"><i class="rdot" style="background:'+colorOf(x.id)+'"></i>'+esc(splitName(x.name).label)+'</button>'}).join('')}).join('<span class="chipsep"></span>')+'</div>';
+    h+=row('Категории',cc+'<p class="small rshint">'+(sel.length?'Выбрано '+sel.length+' — итоги только по ним':'Нажмите на категории, чтобы оставить в отчёте только их')+'</p>')}
+  var hd=c.hide||{},cols='';
+  o.tables&&o.tables.forEach(function(tb,ti){var items=tb.cols.map(function(col,i){return{col:col,i:i}}).filter(function(x){return x.i>0&&!x.col.off&&!/^(дек|янв|фев|мар|апр|май|июн|июл|авг|сен|окт|ноя)/.test(x.col.h)});
+    if(!items.length)return;cols+=(o.tables.length>1?'<p class="small rshint" style="margin:6px 0 4px">'+esc(tb.title)+'</p>':'')+'<div class="chips">'+items.map(function(x){var k=ti+':'+x.i,on=!hd[k];return '<button class="chip ck'+(on?' on':'')+'" data-act="rp-col" data-val="'+k+'">'+(on?'✓ ':'')+esc(x.col.h)+'</button>'}).join('')+'</div>'});
+  if(cols)h+=row('Столбцы',cols);
+  h+='<div class="rsrow"><span class="rsl"></span><div class="rsc"><button class="link" data-act="rp-reset">Сбросить настройки этого отчёта</button></div></div>';
+  return h+'</div>';
+}
 /* CSV для Excel: ; как разделитель, BOM для кириллицы */
 function rpCSV(){
   var o=rpBuild(),R=o.R,name=(RP.filter(function(x){return x[0]===UI.rp})[0]||RP[0])[1],q=function(v){v=v==null?'':String(v);return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v},L=[];
   L.push(q(name)+';'+q('Период: '+fmtD(R.from)+' – '+fmtD(R.to)));
-  o.tables.forEach(function(tb,i){L.push('');L.push(q(tb.title));L.push(tb.cols.map(function(c){return q(c.h)}).join(';'));
-    rpSorted(tb,i).forEach(function(r){L.push(r.c.map(function(c){var v=c.v;if(typeof v==='number')v=String(v).replace('.',',');return q(v)}).join(';'))})});
+  if(rpCats())L.push(q('Категории: '+rpCats().map(catNm).join(', ')));
+  o.tables.forEach(function(tb,i){var vis=rpVis(tb,i);L.push('');L.push(q(tb.title));L.push(vis.map(function(j){return q(tb.cols[j].h)}).join(';'));
+    rpSorted(tb,i).forEach(function(r){L.push(vis.map(function(j){return r.c[j]||{v:''}}).map(function(c){var v=c.v;if(typeof v==='number')v=String(v).replace('.',',');return q(v)}).join(';'))})});
   var blob=new Blob(['﻿'+L.join('\r\n')],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='budget-report-'+UI.rp+'-'+R.from+'_'+R.to+'.csv';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);toast('Таблица сохранена');
 }
 
@@ -1597,6 +1635,7 @@ function viewSettings(){
   if(UI.setView==='stats')return viewStatsAdmin();
   if(UI.setView==='imp')return viewImp();
   if(UI.setView==='bak')return viewBak();
+  if(UI.setView==='trim')return viewTrim();
   if(UI.setView==='ap')return viewAp();
   if(UI.setView==='sync')return viewSync();
   if(UI.setView==='pin')return viewPinSet();
@@ -1620,9 +1659,42 @@ function viewSettings(){
     else if(!TOUCH)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">В Chrome: значок установки справа в адресной строке или меню ⋮ → «Трансляция, сохранение и отправка» → «Установить страницу как приложение». Работает без интернета.</p></div>';
     else h+='<div class="card"><h3>Установка на iPhone</h3><p class="small">Открой страницу в Safari → «Поделиться» → «На экран „Домой“». Дальше запускай с иконки — работает без интернета.</p></div>'}
   h+=navRow('open-imp','Импорт из «Умного счёта»',D.importedAt?'Последний импорт: '+shortDate(D.importedAt):'Перенести операции из файла .mmbak');
+  h+=navRow('open-trim','Удалить старые операции','Оставить данные только с нужной даты');
   h+=navRow('open-bak','Резервная копия',D.lastBackup?'Последняя копия: '+shortDate(D.lastBackup):'<span class="neg">Копию ещё не сохраняли</span>');
   h+='</div><button class="btn ghost block danger" data-act="reset">'+(UI.resetArm?'Точно удалить всё? Нажми ещё раз':'Удалить все данные')+'</button>';
   h+='<p class="small vline" data-act="ver-tap">Версия '+APP_VERSION+'</p><p class="small vline" style="margin-top:2px">Приложение анонимно считает число установок — без ваших данных.</p>';
+  return wrap(h);
+}
+/* ================= удалить старые операции (версия 17.1) ================= */
+/* Всё до даты cut: операции и отметки «0». Лимит по желанию начинается заново с cut: периоды до неё удаляются,
+   период через дату обрезается (сумма — пропорционально дням), перенос с прошлых периодов обнуляется. */
+function trimLimit(L,cut){if(!L)return L;var x=clone(L);x.periods=x.periods.filter(function(p){return p.end>=cut});if(!x.periods.length)return L;
+  var f=x.periods[0];if(f.start<cut){var N=diff(f.start,f.end)+1,n=diff(cut,f.end)+1;f.limit=Math.round(f.limit*n/N);f.start=cut}x.initialCarry=0;return x}
+function trimApply(cut,lim){D.tx=D.tx.filter(function(t){return t.date>=cut});Object.keys(D.zero).forEach(function(d){if(d<cut)delete D.zero[d]});if(lim&&D.limit)D.limit=trimLimit(D.limit,cut);rebuild();persist()}
+/* что изменится — считаем на копии данных и возвращаем всё как было */
+function trimPlan(cut,lim){
+  var old=D.tx.filter(function(t){return t.date<cut}),r={tx:old.length,ne:0,se:0,ni:0,si:0,first:null,last:null,left:D.tx.length-old.length,z:Object.keys(D.zero).filter(function(d){return d<cut}).length};
+  old.forEach(function(t){if(isExp(t)){r.ne++;r.se+=t.amount}else if(isInc(t)){r.ni++;r.si+=t.amount}if(!r.first||t.date<r.first)r.first=t.date;if(!r.last||t.date>r.last)r.last=t.date});
+  var t=today(),carry=function(){if(!D.limit)return null;var l=locate(compute(),t).cur;return l?{c:l.rows[diff(l.start,t)].carry,p:l}:null};
+  r.res0=reserve().total;r.c0=carry();
+  var sv=D,sl=D.limit;D=Object.assign({},D,{tx:D.tx.filter(function(x){return x.date>=cut}),zero:{},limit:lim&&D.limit?trimLimit(D.limit,cut):D.limit});
+  Object.keys(sv.zero).forEach(function(d){if(d>=cut)D.zero[d]=1});
+  try{rebuild();r.res1=reserve().total;r.c1=carry();r.per=D.limit&&D.limit.periods[0]}finally{D=sv;rebuild()}
+  if(lim&&sl){r.drop=sl.periods.filter(function(p){return p.end<cut}).length;var f=sl.periods.filter(function(p){return p.end>=cut})[0];r.cutP=f&&f.start<cut?f:null}
+  return r;
+}
+function viewTrim(){
+  var h=subTop('Удалить старые операции'),cut=UI.d.trimDate||mkOf(today())+'-01',lim=UI.trimLim!==false,pl=isDate(cut)?trimPlan(cut,lim):null;
+  h+='<div class="card"><div class="label">Удалить всё до</div><input type="date" class="in wide mt" data-k="trimDate" value="'+esc(cut)+'" max="'+today()+'"><p class="small">Останутся операции с '+(isDate(cut)?P(cut).d+' '+MONG[P(cut).m-1]+' '+P(cut).y:'—')+' и позже. Категории, цели, память магазинов и настройки не трогаются.</p></div>';
+  if(!pl)return wrap(h);
+  if(!pl.tx)return wrap(h+'<div class="card"><p class="small" style="margin:0">До этой даты операций нет — удалять нечего.</p></div>');
+  h+='<div class="card"><h3>Что удалится</h3><div class="mt">'+kv('Операций',String(pl.tx))+kv('Даты',fmtD(pl.first)+' – '+fmtD(pl.last))+kv('Расходов',pl.ne+' на '+fmt(pl.se))+kv('Доходов',pl.ni+' на '+fmt(pl.si))+(pl.z?kv('Отметок «расходов не было»',String(pl.z)):'')+kv('Останется операций',String(pl.left),'','total')+'</div></div>';
+  if(D.limit){h+='<div class="card"><div class="row" style="border:0;padding:0"><span>Лимит начать заново с этой даты<br><small>'+(lim?'Периоды до '+shortDate(cut)+' удалятся'+(pl.cutP?', период '+range(pl.cutP)+' станет '+shortDate(cut)+' – '+shortDate(pl.cutP.end)+' (лимит '+fmt(pl.per.limit)+')':'')+', остатки и недостаток прошлых периодов обнулятся.':'Периоды останутся, но дни до '+shortDate(cut)+' станут «не внесены» — их лимит уйдёт в остатки.')+'</small></span><button class="sw'+(lim?' on':'')+'" data-act="trim-lim"></button></div>'+
+      (pl.c0&&pl.c1?'<div class="mt">'+kv(pl.c0.c<0?'Сегодня недостаток':'Сегодня остатки',fmtS(pl.c0.c),cls(pl.c0.c))+kv('Станет',fmtS(pl.c1.c),cls(pl.c1.c),'total')+'</div>':'')+'</div>'}
+  h+='<div class="card">'+kv('Запас сейчас',fmt(pl.res0))+kv('Станет',fmt(pl.res1),'','total')+'<p class="small">Запас считается по операциям, которые есть в приложении.</p></div>';
+  if(SY&&SY.ek)h+='<div class="card warn"><p class="small" style="margin:0">Синхронизация включена — операции удалятся и на другом устройстве.</p></div>';
+  h+='<div class="card"><p class="small" style="margin-top:0">Вернуть удалённое можно только из резервной копии. Сохраните её перед удалением.</p><button class="btn ghost block mt" data-act="export">Сохранить копию</button>'+
+    '<button class="btn block mt" data-act="trim-go" style="background:var(--neg);color:#fff">'+(UI.trimArm?'Точно удалить '+pl.tx+'? Нажмите ещё раз':'Удалить '+pl.tx+' '+plural(pl.tx,'операцию','операции','операций'))+'</button></div>';
   return wrap(h);
 }
 /* ================= запас и цели ================= */
@@ -2014,6 +2086,12 @@ var A={
   'open-lim':function(){UI.setView='lim';window.scrollTo(0,0)},
   'open-imp':function(){UI.setView='imp';window.scrollTo(0,0)},
   'open-bak':function(){UI.setView='bak';window.scrollTo(0,0)},
+  'open-trim':function(){UI.setView='trim';UI.trimArm=false;if(!UI.d.trimDate)UI.d.trimDate=mkOf(today())+'-01';window.scrollTo(0,0)},
+  'trim-lim':function(){UI.trimLim=UI.trimLim===false;UI.trimArm=false},
+  'trim-go':function(){var cut=UI.d.trimDate,pl=trimPlan(cut,UI.trimLim!==false);if(!pl.tx){toast('До этой даты операций нет');return}
+    function go(){trimApply(cut,UI.trimLim!==false);UI.trimArm=false;UI.setView=null;toast('Удалено операций: '+pl.tx);render()}
+    if(SEC.pin){confirmPin('Подтвердите удаление старых операций',go);return}
+    if(!UI.trimArm){UI.trimArm=true;return}go()},
   sp:function(el){UI.sp=el.dataset.val},
   snav:function(el){var n=+el.dataset.val,a=UI.sAnchor;UI.sAnchor=UI.sp==='week'?addDays(a,7*n):UI.sp==='year'?((+a.slice(0,4)+n)+'-01-01'):(addMonths(mkOf(a),n)+'-01')},
   stype:function(el){UI.sType=el.dataset.val;UI.sCat=null;UI.sShop=null},
@@ -2021,9 +2099,12 @@ var A={
   rp:function(el){UI.rp=el.dataset.val;UI.rSort=null},
   'rp-per':function(el){var v=el.dataset.val;if(v==='custom'&&UI.rPer!=='custom'){var R=rpPeriod();UI.rFrom=R.from;UI.rTo=R.to}UI.rPer=v},
   'rp-nav':function(el){var n=+el.dataset.val,a=UI.rAnchor,p=UI.rPer;if(p==='custom'){var R=rpPeriod();UI.rFrom=addDays(R.from,n*R.n);UI.rTo=addDays(R.to,n*R.n);return}UI.rAnchor=addMonths(mkOf(a),n*(p==='year'?12:p==='quarter'?3:1))+'-01'},
-  'rp-cmp':function(el){UI.rCmp=el.dataset.val},
-  'rp-subs':function(){UI.rSubs=!UI.rSubs},
-  'rp-type':function(el){UI.rType=el.dataset.val},
+  'rp-set':function(el){var v=el.dataset.val;v=v==='true'?true:v==='false'?false:/^\d+$/.test(v)?+v:v;rpc()[el.dataset.key]=v;rpcSave()},
+  'rp-cat-t':function(el){var c=rpc(),s=(c.cats||[]).slice(),id=el.dataset.val,i=s.indexOf(id);if(i>=0)s.splice(i,1);else s.push(id);c.cats=s;rpcSave()},
+  'rp-cats-all':function(){rpc().cats=[];rpcSave()},
+  'rp-col':function(el){var c=rpc();c.hide=c.hide||{};if(c.hide[el.dataset.val])delete c.hide[el.dataset.val];else c.hide[el.dataset.val]=1;rpcSave()},
+  'rp-reset':function(){rpc();delete RPC[UI.rp];rpcSave();UI.rSort=null;toast('Настройки сброшены')},
+  'rp-fold':function(){UI.rsFold=!(UI.rsFold==null?!DESK&&TOUCH:UI.rsFold)},
   'rp-sort':function(el){var a=el.dataset.val.split(':').map(Number),s=UI.rSort;UI.rSort=s&&s.t===a[0]&&s.i===a[1]?{t:a[0],i:a[1],d:-s.d}:{t:a[0],i:a[1],d:-1}},
   'rp-csv':function(){rpCSV();return 'ov'},
   'rp-print':function(){setTimeout(function(){window.print()},50);return 'ov'},
@@ -2098,7 +2179,10 @@ document.addEventListener('input',function(e){
   if(el.dataset&&el.dataset.e&&UI.editor){UI.editor[el.dataset.e]=el.value;return}
   var k=el.dataset&&el.dataset.k;if(!k)return;
   if(k==='search'){UI.search=el.value;render();return}
+  if(k==='rpq'){rpc().q=el.value;rpcSave();UI.focusK='rpq';render();return}
   if(el.hasAttribute('data-money')){var d=digits(el.value).slice(0,12);UI.d[k]=d;var f=d===''?'':nf.format(+d);if(el.value!==f)el.value=f}else UI.d[k]=el.value;
+  if(k==='rpmin'){rpc().min=+UI.d[k]||0;rpcSave();UI.focusK='rpmin';render()}
+  if(k==='trimDate'&&isDate(el.value))render();
 });
 document.addEventListener('change',function(e){
   var el=e.target;
