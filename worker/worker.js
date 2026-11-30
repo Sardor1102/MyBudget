@@ -3,7 +3,8 @@
 // Ключ: если задан секрет KEY — используется он. Иначе сервер запоминает первый
 // присланный ключ (от 16 символов) и дальше принимает только его.
 //   POST /add   — команда iPhone присылает платёж {amount, merchant}
-//                 или текст чека Payme / Paynet {text} (разбирает приложение)
+//                 или текст чека Payme / Paynet {text} (разбирает приложение); можно и простым текстом.
+//                 Ключ — заголовок X-Key или ?key= в адресе.
 //   GET  /list  — приложение забирает платежи
 //   POST /ack   — приложение подтверждает {ids:[...]}, записи удаляются
 //   POST /rekey — замена ключа {key: новый} (с текущим ключом в X-Key)
@@ -49,7 +50,7 @@ async function body(req) {
     if (type.includes('json')) return await req.json();
     if (type.includes('form')) return Object.fromEntries(await req.formData());
     const text = await req.text();
-    try { return JSON.parse(text); } catch { return {}; }
+    try { return JSON.parse(text); } catch { return text.trim() ? { text } : {}; }  // простой текст = текст чека
   } catch { return {}; }
 }
 
