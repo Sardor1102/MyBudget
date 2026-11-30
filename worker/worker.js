@@ -69,7 +69,7 @@ export default {
     const key = req.headers.get('X-Key') || url.searchParams.get('key') || '';
     let real = env.KEY || await env.QUEUE.get('cfg:key');
     if (!real && key.length >= 16) { await env.QUEUE.put('cfg:key', key); real = key; }
-    if (!real || key !== real) { if (url.pathname === '/add' && real) await log(env, { ev: 'add-denied', note: 'неверный ключ' }); return json({ error: 'key' }, 401); }
+    if (!real || key !== real) { if (real && !['/list', '/summary', '/log'].includes(url.pathname)) await log(env, { ev: 'denied', method: req.method, path: url.pathname.slice(0, 60), note: key ? 'неверный ключ' : 'нет ключа' }); return json({ error: 'key' }, 401); }
 
     if (url.pathname === '/rekey' && req.method === 'POST') {
       if (env.KEY) return json({ error: 'secret KEY is set, change it in Cloudflare' }, 409);
@@ -121,6 +121,7 @@ export default {
       if (ids.length) await log(env, { ev: 'ack', n: ids.length });
       return json({ ok: true, deleted: ids.length });
     }
+    await log(env, { ev: 'unknown', method: req.method, path: url.pathname.slice(0, 60) });
     return json({ error: 'not found' }, 404);
   },
 };
