@@ -30,6 +30,8 @@ function amt(v) {
 // сумма из текста чека — только для подсказки виджету; точный разбор делает приложение
 function receiptAmt(text) {
   const T = String(text || '').replace(/[\u00a0\u202f]/g, ' '), low = T.toLowerCase(), vals = [];
+  const fj = T.match(/(?:jami to.?lov)\s*[:\n ]*\s*(\d[\d ,.]*\d)/i);
+  if (fj) return +fj[1].trim().replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '') || 0;
   const re = /(\d{1,3}(?:[ ]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(?:сум|сўм|uzs|sum)(?![a-zа-яё])/gi;
   let m;
   while ((m = re.exec(T))) {

@@ -138,32 +138,48 @@ function parseAmt(v){
 function merCat(key){var id=key&&D.mcat[key],c=id&&C.cat[id];return c&&!c.archived&&c.type==='exp'?id:null}
 /* receipts shared from Payme / Paynet (Shortcut «В бюджет»: OCR text → server → here) */
 var MONGEN={'января':1,'февраля':2,'марта':3,'апреля':4,'мая':5,'июня':6,'июля':7,'августа':8,'сентября':9,'октября':10,'ноября':11,'декабря':12};
+var AGGR=/paynet|payme|click|uzum|apelsin|oson|humans|anorbank|xazna/i;
+function isAnon(mk){return /^(term|stir):/.test(mk||'')}
+function rNum(s){return +String(s).trim().replace(/[.,]\d{1,2}$/,'').replace(/\D/g,'')||0}
+/* фискальный чек с ofd.soliq.uz (скриншот страницы) */
+function parseFiscal(T,low){
+  var r={src:'Налоговый чек'},j=T.match(/(?:jami to.?lov|итого к оплате|итого)\s*[:\n ]*\s*(\d[\d ,.]*\d)/i);
+  if(j)r.amount=rNum(j[1]);
+  var seller=T.match(/["“”«»„]\s*([^"“”«»„\n]{2,40}?)\s*["“”«»„]/),kom=T.match(/komitent[\s\S]{0,40}?(\d{9,14})/i),no=T.match(/chek raqami\s*:?\s*(\d{4,})/i);
+  var sn=seller?seller[1].trim():'';
+  if(kom&&(!sn||AGGR.test(sn))){r.mk='stir:'+kom[1];r.mer=(sn?cap(sn.toLowerCase()):'Чек')+' · продавец ИНН '+kom[1]}
+  else if(sn){r.mer=sn;r.mk=normM(sn)||null}
+  r.no=no?no[1]:'';return r;
+}
 function parseReceipt(text){
-  var T=String(text||'').replace(/\r/g,'').replace(/[\u00a0\u202f]/g,' '),low=T.toLowerCase(),r={src:/paynet/.test(low)?'Paynet':/payme/.test(low)?'Payme':/click/.test(low)?'Click':'Чек'};
-  var money=/(\d{1,3}(?:[ ]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(?:сум|сўм|uzs|so'm|sum)(?![a-zа-яё])/gi,m,vals=[];
+  var T=String(text||'').replace(/\r/g,'').replace(/[\u00a0\u202f]/g,' '),low=T.toLowerCase(),fiscal=/savdo cheki|chek raqami|jami to.?lov/.test(low);
+  var r=fiscal?parseFiscal(T,low):{src:/paynet/.test(low)?'Paynet':/payme/.test(low)?'Payme':/click/.test(low)?'Click':'Чек'};
+  var money=/(\d{1,3}(?:[ ,]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(?:сум|сўм|uzs|so'm|sum)(?![a-zа-яё])/gi,m,vals=[];
   /* amounts on promo / limit / commission lines don't count */
   var lineOf=function(i){var a=T.lastIndexOf('\n',i)+1,b=T.indexOf('\n',i);return T.slice(a,b<0?T.length:b).toLowerCase()};
   while((m=money.exec(T)))if(!/месяц|лимит|комисс|баланс|кэшб|кешб|бонус/.test(lineOf(m.index)))vals.push({v:+m[1].replace(/\D/g,''),i:m.index});
   var it=low.search(/итого|jami|к оплате|сумма оплаты/);
   var after=it>=0?vals.filter(function(x){return x.i>it&&x.v>0})[0]:null;
   var lab=T.match(/(?:цена|банковские карты|сумма платежа)\s*[:\n ]\s*(\d[\d ]*\d|\d)/i);
-  r.amount=after?after.v:lab?+lab[1].replace(/\D/g,''):vals.reduce(function(a,x){return Math.max(a,x.v)},0);
+  if(!r.amount)r.amount=after?after.v:lab?rNum(lab[1]):vals.reduce(function(a,x){return Math.max(a,x.v)},0);
   var d=T.match(/(\d{2})[\/.](\d{2})[\/.](\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/),dm=T.match(/(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s*г\.?)?(?:[,\s]+(\d{1,2}):(\d{2}))?/i),q=T.match(/[?&]c=(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/);
   var Y,M,D0,h=12,mi=0;
   if(d){D0=+d[1];M=+d[2];Y=+d[3];if(d[4]){h=+d[4];mi=+d[5]}}
   else if(dm){D0=+dm[1];M=MONGEN[dm[2].toLowerCase()];Y=+dm[3];if(dm[4]){h=+dm[4];mi=+dm[5]}}
   else if(q){Y=+q[1];M=+q[2];D0=+q[3];h=+q[4];mi=+q[5]}
   if(Y&&M&&D0&&M<=12&&D0<=31){r.date=ds(Y,M,D0);r.t=new Date(Y,M-1,D0,h,mi).getTime()}
-  var pay=T.match(/(?:^|\n)\s*(оплата|перевод|пополнение)\s+([^\n]{2,60})/i);
+  var pay=fiscal?null:T.match(/(?:^|\n)\s*(оплата|перевод|пополнение)\s+([^\n]{2,60})/i);
   if(pay&&!/^(выполнен|прошл|успеш)/i.test(pay[2]))r.mer=(pay[1].toLowerCase()==='оплата'?'':cap(pay[1].toLowerCase())+' ')+pay[2].trim().replace(/\s+/g,' ');
   var term=T.match(/терминал\s*[:\n ]\s*([A-Z0-9]{5,16})/i);
   if(!r.mer&&term){r.mk='term:'+term[1].toUpperCase();r.mer=r.src+' · терминал '+term[1].toUpperCase()}
   if(!r.mer)r.mer=r.src;
   if(!r.mk)r.mk=normM(r.mer)||null;
   var tx=T.match(/номер (?:транзакции|чека)\s*[:\n ]\s*(\d{5,})/i);
-  r.key=[r.src,r.date||'',r.t?hm(r.t):'',r.amount,tx?tx[1]:''].join('|');
+  r.key=[r.src,r.date||'',r.t?hm(r.t):'',r.amount,tx?tx[1]:(r.no||'')].join('|');
   return r;
 }
+/* та же покупка другим чеком (Paynet + налоговый): сумма та же, время ±3 мин */
+function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src&&x.src!=='Apple Pay'&&x.amount===rc.amount&&Math.abs((x.t||0)-rc.t)<=180000}return D.tx.some(n)||D.inbox.some(n)}
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
 var apBusy=false,apT=0;
 function apSync(force){
@@ -178,7 +194,7 @@ function apSync(force){
     items.forEach(function(it){
       if(!it||!it.id)return;ids.push(it.id);if(seen[it.id])return;seen[it.id]=1;D.apSeen.push(it.id);
       var amt,mer,mk,t=+it.t||Date.now(),date=localDay(t),src='Apple Pay';
-      if(it.text){var rc=parseReceipt(it.text);if(rcSeen[rc.key])return;rcSeen[rc.key]=1;D.rcSeen.push(rc.key);amt=rc.amount;mer=rc.mer;mk=rc.mk;src=rc.src;if(rc.t){t=rc.t;date=rc.date}}
+      if(it.text){var rc=parseReceipt(it.text);if(rcSeen[rc.key]||rcNear(rc))return;rcSeen[rc.key]=1;D.rcSeen.push(rc.key);amt=rc.amount;mer=rc.mer;mk=rc.mk;src=rc.src;if(rc.t){t=rc.t;date=rc.date}}
       else{amt=parseAmt(it.amount);mer=String(it.merchant||'').trim().slice(0,80);mk=normM(mer);if(!(amt>0))return}
       var c=amt>0&&merCat(mk),nm=(mk&&D.mname[mk])||mer;
       if(mer&&c){D.tx.push({id:'ap'+it.id,type:'exp',date:date,amount:amt,cat:c,note:nm,memo:'',t:t,mer:mer,mk:mk,src:src});added++}
@@ -560,7 +576,7 @@ function openEditor(opts){
   var t=opts.id?D.tx.filter(function(x){return x.id===opts.id})[0]:null;
   var ib=opts.inbox?D.inbox.filter(function(x){return x.id===opts.inbox})[0]:null;
   if(t)UI.editor={id:t.id,type:t.type,date:t.date,expr:String(t.amount),cat:t.cat,note:t.note||'',memo:t.memo||'',panel:null,catParent:null,del:false,t:t.t,mer:t.mer,mk:t.mk||(t.mer?normM(t.mer):null),src:t.src};
-  else if(ib)UI.editor={id:null,inbox:ib.id,mer:ib.mer,mk:ib.mk||normM(ib.mer),src:ib.src||'Apple Pay',type:'exp',date:ib.date,expr:ib.amount?String(ib.amount):'',cat:merCat(ib.mk||normM(ib.mer)),note:(ib.mk&&D.mname[ib.mk])||(ib.mk&&ib.mk.indexOf('term:')===0?'':ib.mer)||'',memo:'',panel:'cat',catParent:null,del:false,t:ib.t};
+  else if(ib)UI.editor={id:null,inbox:ib.id,mer:ib.mer,mk:ib.mk||normM(ib.mer),src:ib.src||'Apple Pay',type:'exp',date:ib.date,expr:ib.amount?String(ib.amount):'',cat:merCat(ib.mk||normM(ib.mer)),note:(ib.mk&&D.mname[ib.mk])||(isAnon(ib.mk)?'':ib.mer)||'',memo:'',panel:'cat',catParent:null,del:false,t:ib.t};
   else UI.editor={id:null,type:opts.type||'exp',date:opts.date||today(),expr:'',cat:null,note:'',memo:'',panel:'calc',catParent:null,del:false};
 }
 function calcEval(expr){
@@ -586,7 +602,7 @@ function viewEditor(){
     '<label class="frow"><span>Дата</span><input type="date" data-e="date" value="'+E.date+'"></label>'+
     '<label class="frow"><span>Заметка</span><input data-e="note" value="'+esc(E.note)+'" placeholder="Например, Суши" autocomplete="off" enterkeyhint="done"></label>'+
     '<label class="frow"><span>Описание</span><input data-e="memo" value="'+esc(E.memo)+'" placeholder="Необязательно" autocomplete="off" enterkeyhint="done"></label></div>';
-  if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(E.mk&&E.mk.indexOf('term:')===0?'Чек '+esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого терминала.':(E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
+  if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(isAnon(E.mk)?esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого '+(E.mk.indexOf('stir:')===0?'продавца':'терминала')+'.':(E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
   if(E.del)h+='<div class="confirm"><b>Удалить операцию?</b><div class="btnrow mt"><button class="btn ghost" data-act="ed-del-no">Отмена</button><button class="btn" data-act="ed-del-yes" style="background:var(--neg);color:#fff">Удалить</button></div></div>';
   h+='<div class="edbtns">'+(E.id||E.inbox?'':'<button class="btn ghost" data-act="ed-save" data-val="more">Продолжить</button>')+'<button class="btn" data-act="ed-save">Сохранить</button></div>';
   h+='</div>';
@@ -611,7 +627,7 @@ function edSave(more){
   if(!isDate(E.date)){toast('Проверь дату');return false}
   var rec={id:E.id||(E.inbox?'ap'+E.inbox:newId()),type:E.type,date:E.date,amount:a,cat:E.cat,note:E.note.trim(),memo:E.memo.trim(),t:E.t||Date.now()};
   if(!E.id&&!E.inbox&&E.date!==today()){rec.t=U(E.date)+12*36e5}
-  if(E.mer){rec.mer=E.mer;var mk=E.mk||normM(E.mer);if(mk){rec.mk=mk;if(E.type==='exp')D.mcat[mk]=E.cat;if(mk.indexOf('term:')===0&&rec.note&&rec.note!==E.mer)D.mname[mk]=rec.note}if(E.src)rec.src=E.src}
+  if(E.mer){rec.mer=E.mer;var mk=E.mk||normM(E.mer);if(mk){rec.mk=mk;if(E.type==='exp')D.mcat[mk]=E.cat;if(isAnon(mk)&&rec.note&&rec.note!==E.mer)D.mname[mk]=rec.note}if(E.src)rec.src=E.src}
   if(E.inbox){var ibid=E.inbox;D.inbox=D.inbox.filter(function(x){return x.id!==ibid})}
   if(E.id){D.tx=D.tx.map(function(x){return x.id===E.id?rec:x})}else D.tx.push(rec);
   rebuild();persist();
@@ -909,11 +925,11 @@ function viewAp(){
 }
 function rcGuide(){
   var open=UI.rcHelp!=null?UI.rcHelp:!!apBase()&&!D.rcSeen.length,url=apBase(),add=url?url+'/add':'адрес сервера + /add';
-  var h='<div class="card guide"><button class="navrow gtoggle" data-act="rc-help"><span><b>Чеки Payme и Paynet</b><span class="small">Команда «В бюджет» в меню «Поделиться» · ~5 минут</span></span>'+(open?I.down:I.r)+'</button>';
+  var h='<div class="card guide"><button class="navrow gtoggle" data-act="rc-help"><span><b>Чеки Payme, Paynet и налоговые</b><span class="small">Команда «В бюджет» в меню «Поделиться» · ~5 минут</span></span>'+(open?I.down:I.r)+'</button>';
   if(!open)return h+'</div>';
   if(!url)return h+'<p class="small">Сначала подключи сервер — шаг 1 ниже, в «Как подключить».</p></div>';
   function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
-  h+='<p class="small">После оплаты в Payme или Paynet нажми «Поделиться» на чеке → «В бюджет». Сумма, дата и магазин распознаются на телефоне; дальше — как с Apple Pay: знакомый магазин записывается сам, новый ждёт категорию. У Paynet в чеке нет названия магазина — он запоминается по номеру терминала, а название можно вписать в «Заметку».</p>';
+  h+='<p class="small">После оплаты в Payme или Paynet нажми «Поделиться» на чеке → «В бюджет». Сумма, дата и магазин распознаются на телефоне; дальше — как с Apple Pay: знакомый магазин записывается сам, новый ждёт категорию. У Paynet в чеке нет названия магазина — он запоминается по номеру терминала, а название можно вписать в «Заметку».</p><p class="small"><b>Налоговый чек</b> (QR на бумажном чеке или ссылка в чеке Paynet) — сделай скриншот страницы чека и поделись им через «В бюджет». В магазине там видно название; при оплате через Paynet/Payme/Click — только ИНН продавца, он запомнится так же, как терминал. Если отправить и чек Paynet, и налоговый чек одной покупки — запишется один раз.</p>';
   h+='<ol class="steps">'+
     st('«Команды» → вкладка «Команды» → «+»','Вверху назови команду «В бюджет».')+
     st('Включи меню «Поделиться»','Нажми «ⓘ» внизу → включи «Показывать в меню „Поделиться“». В «Типах» оставь «Изображения» и «PDF».')+
