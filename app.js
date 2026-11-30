@@ -1,7 +1,9 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION=14; /* = version in version.json and CACHE in sw.js */
+var APP_VERSION='15'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+/* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
+function vcmp(a,b){a=String(a).split('.');b=String(b).split('.');for(var i=0;i<Math.max(a.length,b.length);i++){var x=+(a[i]||0),y=+(b[i]||0);if(x!==y)return x-y}return a.length-b.length}
 var app=document.getElementById('app'),ov=document.getElementById('ov'),tipEl=document.getElementById('tip'),toastEl=document.getElementById('toast');
 
 /* ================= utils ================= */
@@ -49,7 +51,7 @@ function cap(s){return s?s.charAt(0).toUpperCase()+s.slice(1):s}
 /* ================= state ================= */
 var D=null; /* data */
 var UI={tab:'ops',ov:'days',month:mkOf(today()),year:+today().slice(0,4),calSel:null,search:null,
-  sp:'month',sAnchor:today(),sType:'exp',sCat:null,
+  sp:'month',sAnchor:today(),sType:'exp',sCat:null,sShop:null,
   lv:'today',hist:null,sheet:null,editor:null,catEdit:null,setView:null,catType:'exp',
   d:{},pending:null,pendingKind:null,resetArm:false,loaded:false,focusK:null,lastDay:null,dismiss:{}};
 var C={cat:{},byDate:{},top:{}};
@@ -125,8 +127,15 @@ function flush(){clearTimeout(saveT);saveT=null;if(!D)return;var data=clone(D);i
 document.addEventListener('visibilitychange',function(){
   if(document.hidden){UI.hiddenAt=Date.now();if(saveT)flush();return}
   if(SEC.pin&&UI.hiddenAt&&Date.now()-UI.hiddenAt>LOCK_MS&&!(UI.lock&&UI.lock.mode==='unlock'))lockNow();
-  UI.hiddenAt=0;tick();
+  var away=UI.hiddenAt?Date.now()-UI.hiddenAt:0;UI.hiddenAt=0;if(away>2500)fabWant();tick();
 });
+/* плавающая кнопка «Вставить чек» на 10 с после запуска и возврата в приложение (iOS не даёт вставить без касания) */
+var fabEl=null,fabT=null;
+function fabWant(){if(!navigator.clipboard||!navigator.clipboard.readText)return;UI.fabWant=true;fabTry()}
+function fabTry(){if(!UI.fabWant||!UI.loaded||UI.lock||!D||!D.cats.length)return;UI.fabWant=false;
+  if(!fabEl){fabEl=document.createElement('button');fabEl.className='pastefab';fabEl.setAttribute('data-act','paste-rc');fabEl.innerHTML=svgI('receipt')+'<span>Вставить чек</span>';document.body.appendChild(fabEl)}
+  fabEl.classList.add('show');clearTimeout(fabT);fabT=setTimeout(fabHide,10000)}
+function fabHide(){clearTimeout(fabT);if(fabEl)fabEl.classList.remove('show')}
 window.addEventListener('pagehide',function(){if(saveT)flush()});
 
 /* ================= Apple Pay ================= */
@@ -746,7 +755,7 @@ function lineChart(o){
   o.series.forEach(function(s){s.vals.forEach(function(v){if(v!=null&&v>max)max=v})});
   max=niceMax(max);var x=function(i){return L+(n<=1?0:(W-L-Rp)*i/(n-1))},y=function(v){return T+(H-T-B)*(1-v/max)};
   var g='';for(var k=0;k<=3;k++){var v=max*k/3,yy=y(v);g+='<line x1="'+L+'" x2="'+(W-Rp)+'" y1="'+yy+'" y2="'+yy+'" stroke="var(--'+(k?'grid':'axis')+')" stroke-width="1"/><text x="'+(L-6)+'" y="'+(yy+3)+'" text-anchor="end">'+fmtK(v)+'</text>'}
-  var step=Math.ceil(n/7);o.labels.forEach(function(l,i){if(i%step===0||i===n-1)g+='<text x="'+x(i)+'" y="'+(H-6)+'" text-anchor="middle">'+esc(l)+'</text>'});
+  var step=Math.ceil(n/7);o.labels.forEach(function(l,i){if((i%step===0&&(n-1-i>=step*0.7||i===n-1))||i===n-1)g+='<text x="'+x(i)+'" y="'+(H-6)+'" text-anchor="middle">'+esc(l)+'</text>'});
   o.series.forEach(function(s){var d='',started=false;s.vals.forEach(function(v,i){if(v==null){started=false;return}d+=(started?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);started=true});
     g+='<path d="'+d+'" fill="none" stroke="'+s.color+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"'+(s.dash?' stroke-dasharray="4 4"':'')+'/>';
     if(s.marker){var li=-1;s.vals.forEach(function(v,i){if(v!=null)li=i});if(li>=0)g+='<circle cx="'+x(li)+'" cy="'+y(s.vals[li])+'" r="4.5" fill="'+s.color+'" stroke="var(--card)" stroke-width="2"/>'}
@@ -780,6 +789,7 @@ function sRange(){
   var mk=mkOf(a),r=mRange(mk),pm=mRange(addMonths(mk,-1));return{from:r.from,to:r.to,title:mTitle(mk),prev:pm,prevName:MONN[+addMonths(mk,-1).slice(5)-1],mk:mk};
 }
 function viewStats(){
+  if(UI.sShop)return viewShop();
   if(UI.sCat)return viewStatCat();
   var rg=sRange(),type=UI.sType,t=today();
   var h='<div class="topbar"><h1>График</h1></div><div class="seg">'+seg('sp','week','Неделя',UI.sp)+seg('sp','month','Месяц',UI.sp)+seg('sp','year','Год',UI.sp)+'</div>';
@@ -791,21 +801,32 @@ function viewStats(){
   h+='<div class="card"><div class="label">'+(type==='exp'?'Расходы':'Доходы')+' · '+rg.title.toLowerCase()+'</div><div class="headline"><b>'+fmt(total)+'</b>'+dl+'</div>';
   if(!list.length)h+='<div class="empty" style="padding:24px 0 8px">Нет операций за этот период</div>';
   else{
-    var m=byTop(list),ent=Object.keys(m).map(function(k){return{id:k,v:m[k]}}).sort(function(a,b){return b.v-a.v});
+    var m=byTop(list),cn={};list.forEach(function(x){var k=topId(x.cat);cn[k]=(cn[k]||0)+1});var ent=Object.keys(m).map(function(k){return{id:k,v:m[k]}}).sort(function(a,b){return b.v-a.v});
     var segs=[],other=0;ent.forEach(function(e){var c=C.cat[e.id],nm=c?splitName(c.name).label:'Без категории';if(C.slot[e.id]!=null&&C.slot[e.id]<8)segs.push({v:e.v,color:colorOf(e.id),tip:nm+'\n'+fmt(e.v)+' сум · '+Math.round(e.v/total*100)+'%'});else other+=e.v});
     if(other)segs.push({v:other,color:'var(--other)',tip:'Другое\n'+fmt(other)+' сум · '+Math.round(other/total*100)+'%'});
     h+=donut(segs,fmtK(total),list.length+' '+plural(list.length,'операция','операции','операций'));
     h+='<div class="mt">'+ent.map(function(e){var c=C.cat[e.id],s=c?splitName(c.name):{label:'Без категории'};var p=e.v/total*100;
-      return '<div class="lrow" data-act="scat" data-val="'+e.id+'"><span class="dot" style="background:'+colorOf(e.id)+'"></span><span class="ln">'+esc(s.label)+'</span><span class="lp">'+(p<1?'<1':Math.round(p))+'%</span><span class="lv">'+fmt(e.v)+'</span></div>'}).join('')+'</div>';
+      return '<div class="lrow" data-act="scat" data-val="'+e.id+'"><span class="dot" style="background:'+colorOf(e.id)+'"></span><span class="ln">'+esc(s.label)+'<small>'+cn[e.id]+' '+plural(cn[e.id],type==='exp'?'покупка':'поступление',type==='exp'?'покупки':'поступления',type==='exp'?'покупок':'поступлений')+' · ср. '+fmtK(e.v/cn[e.id])+'</small></span><span class="lp">'+(p<1?'<1':Math.round(p))+'%</span><span class="lv">'+fmt(e.v)+'</span></div>'}).join('')+'</div>';
   }
   h+='</div>';
-  if(type==='exp'&&UI.sp==='month')h+=cardPace(rg);
-  if(UI.sp!=='week')h+=cardIncExp(rg);
-  if(type==='exp'&&UI.sp==='month')h+=cardTrends(rg);
-  if(type==='exp'&&UI.sp==='month')h+=cardHeat(rg);
-  if(type==='exp'&&UI.sp!=='week')h+=cardWeekday(rg);
-  if(type==='exp'&&UI.sp!=='year'&&D.limit)h+=cardDiscipline(rg);
-  if(type==='exp'&&list.length){h+=cardNotes(list);h+=cardBig(list)}
+  var M=UI.sp==='month',Y=UI.sp==='year',Wk=UI.sp==='week',cur=rg.from<=t&&t<=rg.to;
+  if(type==='inc'){if(!Wk){h+=cardIncExp(rg);h+=cardFlow(rg)}return wrap(h)}
+  if(Y)h+=cardYearReview(rg);
+  if(M)h+=cardPace(rg)+cardDeviation(rg);
+  if(!Wk)h+=cardIncExp(rg)+cardRule(rg)+cardFlow(rg);
+  if(list.length)h+=cardShops(list);
+  if(!Wk)h+=cardSmall(list,rg);
+  if(M&&cur)h+=cardRecurring();
+  if(M)h+=cardYoYMonth(rg);
+  if(Y)h+=cardYoYYear(rg);
+  if(!Wk)h+=cardShares(M?rg.mk:(rg.to.slice(0,7)>mkOf(t)?mkOf(t):rg.to.slice(0,7)),M?6:12);
+  if(M)h+=cardHeat(rg);
+  if(!Wk)h+=cardWeekday(rg);
+  if(!Y&&D.limit)h+=cardDiscipline(rg);
+  if(M&&cur&&D.limit)h+=cardLimitPeriods()+cardSalary();
+  if(list.length)h+=cardBig(list);
+  if(M&&cur)h+=cardRecords();
+  if(!Wk)h+=cardReserve();
   return wrap(h);
 }
 function cardPace(rg){
@@ -815,11 +836,13 @@ function cardPace(rg){
   for(var i=0;i<N;i++){var d=addDays(r.from,i);if(i<=lastIdx){a+=dayExp(d);cur.push(a)}else cur.push(null);
     if(i<Np){b+=dayExp(addDays(pm.from,i))}prev.push(b);labels.push(String(i+1));
     tips.push((i+1)+' '+MONG[+mk.slice(5)-1]+(i<=lastIdx?'\nСейчас: '+fmt(cur[i]):'')+'\nПрошлый месяц: '+fmt(prev[i]))}
+  var hist=histMonths(mk,6),avgC=null;if(hist.length>=2){avgC=[];var acc=0;for(var j=0;j<N;j++){var sd=0;hist.forEach(function(h){var hn=diff(h.from,h.to)+1;if(j<hn)sd+=dayExp(addDays(h.from,j))});acc+=sd/hist.length;avgC.push(acc);tips[j]+='\nСредний месяц: '+fmt(acc)}}
   var nowV=cur[lastIdx]||0,prevV=prev[lastIdx]||0,dlt=nowV-prevV,noPrev=!prev[prev.length-1];
   var txt=noPrev?'Потрачено <b>'+fmt(nowV)+'</b>. В прошлом месяце операций не было — сравнивать не с чем.':t<=r.to?'К '+(lastIdx+1)+'-му числу потрачено <b>'+fmt(nowV)+'</b> — на '+fmt(Math.abs(dlt))+' '+(dlt>0?'больше':'меньше')+', чем к этому дню прошлого месяца.':'Итог месяца: '+fmt(nowV)+', прошлый месяц: '+fmt(prev[N-1]);
   var fc='';if(t<=r.to&&lastIdx>=4){var proj=nowV/(lastIdx+1)*N;fc='<p class="small">Прогноз на весь месяц при таком темпе: <b style="color:var(--text)">≈ '+fmt(proj)+'</b></p>'}
-  return '<div class="card"><h3>Темп трат</h3><p class="small" style="margin-top:4px">'+txt+'</p><div class="mt">'+lineChart({labels:labels,series:(noPrev?[]:[{vals:prev,color:'var(--other)',dash:true}]).concat([{vals:cur,color:'var(--exp)',marker:true}]),tips:tips})+'</div>'+
-    (noPrev?'':legend([{name:'Этот месяц',color:'var(--exp)',cls:'line'},{name:'Прошлый месяц',color:'var(--other)',cls:'dash'}]))+fc+'</div>';
+  return '<div class="card"><h3>Темп трат</h3><p class="small" style="margin-top:4px">'+txt+'</p><div class="mt">'+lineChart({labels:labels,series:(avgC?[{vals:avgC,color:'var(--s1)',dash:true}]:[]).concat(noPrev?[]:[{vals:prev,color:'var(--other)',dash:true}]).concat([{vals:cur,color:'var(--exp)',marker:true}]),tips:tips})+'</div>'+
+    legend([{name:'Этот месяц',color:'var(--exp)',cls:'line'}].concat(noPrev?[]:[{name:'Прошлый месяц',color:'var(--other)',cls:'dash'}]).concat(avgC?[{name:'Средний месяц',color:'var(--s1)',cls:'dash'}]:[]))+
+    (avgC&&t<=r.to?'<p class="small">Средний месяц к '+(lastIdx+1)+'-му числу: '+fmt(avgC[lastIdx])+' — сейчас '+(nowV>avgC[lastIdx]?'<b class="neg">больше на '+fmt(nowV-avgC[lastIdx])+'</b>':'<b class="pos">меньше на '+fmt(avgC[lastIdx]-nowV)+'</b>')+'. По '+hist.length+' '+plural(hist.length,'месяцу','месяцам','месяцам')+' с 10+ расходами.</p>':'')+fc+'</div>';
 }
 function dayExp(d){var s=0;(C.byDate[d]||[]).forEach(function(t){if(isExp(t))s+=t.amount});return s}
 function cardIncExp(rg){
@@ -831,20 +854,8 @@ function cardIncExp(rg){
   var ti,te;if(UI.sp==='year'){ti=inc.reduce(function(a,b){return a+b},0);te=exp.reduce(function(a,b){return a+b},0)}else{ti=inc[11];te=exp[11]}
   var net=ti-te,rate=ti>0?Math.round(net/ti*100):null;
   return '<div class="card"><h3>Доходы и расходы</h3><div class="bigstat"><div><b class="'+cls(net)+'">'+fmtS(net)+'</b><span>итого за '+(UI.sp==='year'?'год':'месяц')+'</span></div>'+(rate!=null?'<div><b>'+rate+'%</b><span>дохода сохранено</span></div>':'')+'</div>'+
-    '<div class="mt">'+barChart({labels:labels,series:[{vals:inc,color:'var(--inc)'},{vals:exp,color:'var(--exp)'}],tips:tips,hi:hi})+'</div>'+legend([{name:'Доход',color:'var(--inc)'},{name:'Расход',color:'var(--exp)'}])+'</div>';
-}
-function cardTrends(rg){
-  var mk=rg.mk,hist=[],k=1;
-  while(hist.length<3&&k<=24){var r=mRange(addMonths(mk,-k));if(txIn(r.from,r.to,'exp').length>=10)hist.push(r);k++}
-  if(!hist.length)return '';
-  var cur=byTop(txIn(rg.from,rg.to,'exp')),avg={};
-  hist.forEach(function(r){var m=byTop(txIn(r.from,r.to,'exp'));Object.keys(m).forEach(function(id){avg[id]=(avg[id]||0)+m[id]/hist.length})});
-  var ids={};Object.keys(cur).concat(Object.keys(avg)).forEach(function(i){ids[i]=1});
-  var rows=Object.keys(ids).map(function(id){var c=cur[id]||0,a=avg[id]||0;return{id:id,c:c,a:a,d:c-a}}).filter(function(x){return Math.max(x.c,x.a)>0}).sort(function(a,b){return Math.abs(b.d)-Math.abs(a.d)}).slice(0,6);
-  var isCur=rg.to>=today();
-  return '<div class="card"><h3>Что растёт, что падает</h3><p class="small" style="margin-top:4px">'+(isCur?'Этот месяц (пока неполный)':'Этот месяц')+' против среднего за '+hist.length+' '+plural(hist.length,'прошлый месяц','прошлых месяца','прошлых месяцев')+', где внесено 10+ расходов: '+hist.map(function(r){return MONS[+r.from.slice(5,7)-1]+' '+r.from.slice(2,4)}).join(', ')+'.</p><div class="mt">'+
-    rows.map(function(x){var c=C.cat[x.id],s=c?splitName(c.name):{label:'Без категории'},pct=x.a>0?Math.round(x.d/x.a*100):null;
-      return '<div class="trow" data-act="scat" data-val="'+x.id+'"><div class="tn"><b>'+esc(s.label)+'</b><span>среднее '+fmt(x.a)+'</span></div><div class="tv">'+fmt(x.c)+'<span class="'+(x.d>0?'neg':x.d<0?'pos':'muted')+'">'+(x.d>0?'▲ ':'▼ ')+(pct==null?'новое':x.a>0&&x.c/x.a>=3?'×'+(x.c/x.a).toFixed(x.c/x.a<10?1:0).replace('.',','):(pct>0?'+':'−')+Math.abs(pct)+'%')+'</span></div></div>'}).join('')+'</div></div>';
+    '<div class="mt">'+barChart({labels:labels,series:[{vals:inc,color:'var(--inc)'},{vals:exp,color:'var(--exp)'}],tips:tips,hi:hi})+'</div>'+legend([{name:'Доход',color:'var(--inc)'},{name:'Расход',color:'var(--exp)'}])+
+    (inc.filter(function(v){return v>0}).length>=2?'<div class="label mt2">Норма сбережений по месяцам</div><p class="small" style="margin-top:2px">Какая доля дохода осталась. Ниже нуля — расходы больше дохода.</p><div class="mt">'+pnBars({vals:inc.map(function(a,i){return a>0?Math.max(-100,Math.round((a-exp[i])/a*100)):0}),labels:labels,lab:function(v){return v+'%'},tips:mks.map(function(mk,i){return mTitle(mk)+'\n'+(inc[i]>0?'сохранено '+Math.round((inc[i]-exp[i])/inc[i]*100)+'% дохода':'доходов не было')})})+'</div>':'')+'</div>';
 }
 function cardHeat(rg){
   var t=today(),n=diff(rg.from,rg.to)+1,vals=[],max=0;
@@ -872,15 +883,10 @@ function cardDiscipline(rg){
   var ok=0,over=0,na=0;days.forEach(function(r){if(r.spent===null)na++;else if(r.spent<=r.lim)ok++;else over++});
   var flat=[];all.forEach(function(p){p.rows.forEach(function(r){if(r.date<=t)flat.push(r)})});
   var streak=0;for(var i=flat.length-1;i>=0;i--){var r=flat[i];if(r.date===t&&r.spent===null)continue;if(r.spent!==null&&r.spent<=r.lim)streak++;else break}
+  var best=0,run=0;flat.forEach(function(r){if(r.spent!==null&&r.spent<=r.lim){run++;if(run>best)best=run}else if(r.spent!==null)run=0});
   return '<div class="card"><h3>Дисциплина лимита</h3><div class="bigstat"><div><b class="pos">'+ok+'</b><span>в лимите</span></div><div><b class="neg">'+over+'</b><span>перерасход</span></div><div><b>'+streak+'</b><span>'+plural(streak,'день','дня','дней')+' подряд</span></div></div>'+
     '<div class="dots">'+days.map(function(r){var c=r.spent===null?'na':r.spent<=r.lim?'ok':'ov';return '<i class="'+c+'" data-tip="'+esc(shortDate(r.date)+'\n'+(r.spent===null?'не внесено':'потрачено '+fmt(r.spent)+' из '+fmt(r.lim)))+'">'+(c==='ok'?'✓':c==='ov'?'!':'')+'</i>'}).join('')+'</div>'+
-    '<p class="small">Сравнение с лимитом дня без учёта остатков'+(na?' · серым — не внесённые дни':'')+'.</p></div>';
-}
-function cardNotes(list){
-  var m={};list.forEach(function(t){var k=(t.note||'').trim().toLowerCase();if(!k)return;if(!m[k])m[k]={name:t.note.trim(),s:0,n:0};m[k].s+=t.amount;m[k].n++});
-  var rows=Object.keys(m).map(function(k){return m[k]}).sort(function(a,b){return b.s-a.s}).slice(0,8);if(!rows.length)return '';
-  var mx=rows[0].s;
-  return '<div class="card"><h3>Топ по заметкам</h3><div class="mt">'+rows.map(function(r){return '<div class="trow"><div class="tn"><b>'+esc(r.name)+'</b><div class="hbar"><i style="width:'+(r.s/mx*100).toFixed(1)+'%;background:var(--exp)"></i></div></div><div class="tv">'+fmt(r.s)+'<span class="muted">'+r.n+' '+plural(r.n,'раз','раза','раз')+'</span></div></div>'}).join('')+'</div></div>';
+    '<p class="small">Сравнение с лимитом дня без учёта остатков'+(na?' · серым — не внесённые дни':'')+'. Рекорд — '+best+' '+plural(best,'день','дня','дней')+' подряд'+(streak&&streak>=best?' — это сейчас!':'')+'.</p></div>';
 }
 function cardBig(list){
   var rows=list.slice().sort(function(a,b){return b.amount-a.amount}).slice(0,5);
@@ -906,6 +912,222 @@ function viewStatCat(){
   var by={};list.forEach(function(t){(by[t.date]||(by[t.date]=[])).push(t)});
   Object.keys(by).sort().reverse().forEach(function(d){h+=dayGroup(d,by[d])});
   return wrap(h);
+}
+
+/* ================= stats v15: новые и улучшенные карточки ================= */
+/* прошлые полные месяцы, где внесено 10+ расходов (в истории есть большие пропуски) */
+function histMonths(mk,n){var out=[],k=1;while(out.length<n&&k<=24){var r=mRange(addMonths(mk,-k));if(txIn(r.from,r.to,'exp').length>=10)out.push(r);k++}return out}
+/* ключ «магазина или заметки»: терминал/ИНН, иначе заметка, иначе название из Apple Pay */
+function placeKey(t){if(isAnon(t.mk))return t.mk;var n=(t.note||'').trim().toLowerCase().replace(/\s+/g,' ');if(n)return 'n:'+n;return t.mer?'m:'+normM(t.mer):null}
+function placeName(t){return (t.mk&&D.mname[t.mk])||(t.note||'').trim()||t.mer||'—'}
+function median(a){if(!a.length)return 0;var s=a.slice().sort(function(x,y){return x-y}),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2}
+/* группа для 50/30/20: need | want | null (подкатегория наследует родителя) */
+function grpOf(id){var c=C.cat[id];if(!c)return null;if(c.grp)return c.grp;var p=c.parent&&C.cat[c.parent];return p&&p.grp||null}
+function pct(a,b){return b?Math.round(a/b*100):0}
+function card(title,sub,body,act){return '<div class="card"'+(act?' data-act="'+act+'" style="cursor:pointer"':'')+'><h3>'+title+'</h3>'+(sub?'<p class="small" style="margin-top:4px">'+sub+'</p>':'')+body+'</div>'}
+/* вертикальные столбики с отрицательными значениями (сэкономил / перерасход, норма сбережений) */
+function pnBars(o){
+  var W=340,H=150,L=8,Rp=8,n=o.vals.length,mx=Math.max.apply(null,o.vals.map(function(v){return Math.abs(v)}).concat([1])),pos=Math.max.apply(null,o.vals.concat([0])),neg=-Math.min.apply(null,o.vals.concat([0]));
+  var T=pos>0?16:6,B=neg>0?34:22,area=H-T-B,z=T+area*(pos/((pos+neg)||1)),sc=area/((pos+neg)||1),gw=(W-L-Rp)/n,bw=Math.min(22,gw*0.62),g='<line x1="0" x2="'+W+'" y1="'+z+'" y2="'+z+'" stroke="var(--axis)"/>';
+  o.vals.forEach(function(v,i){var h=Math.max(v?2:0,Math.abs(v)*sc),x=L+gw*i+(gw-bw)/2,y=v>=0?z-h:z,r=Math.min(4,bw/2,h/2);
+    g+='<rect x="'+x+'" y="'+y+'" width="'+bw+'" height="'+h+'" rx="'+r+'" fill="'+(o.color?o.color(v,i):v<0?'var(--neg)':'var(--pos)')+'"/>';
+    if(o.lab&&(i===n-1||Math.abs(v)===mx))g+='<text x="'+(x+bw/2)+'" y="'+(v>=0?y-4:y+h+11)+'" text-anchor="middle" style="fill:var(--text);font-weight:600">'+esc(o.lab(v))+'</text>';
+    if(n<=12||i%2===0)g+='<text x="'+(x+bw/2)+'" y="'+(H-6)+'" text-anchor="middle">'+esc(o.labels[i])+'</text>';
+    g+='<rect x="'+(L+gw*i)+'" y="0" width="'+gw+'" height="'+H+'" fill="transparent" data-tip="'+esc(o.tips[i])+'"/>'});
+  return '<svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img">'+g+'</svg>';
+}
+/* столбики по дням с подсветкой */
+function colBars(o){
+  var W=340,H=120,L=2,Rp=2,T=8,B=18,n=o.vals.length,mx=Math.max.apply(null,o.vals.concat([1])),gw=(W-L-Rp)/n,bw=Math.max(2,gw-2),g='<line x1="0" x2="'+W+'" y1="'+(H-B)+'" y2="'+(H-B)+'" stroke="var(--axis)"/>';
+  o.vals.forEach(function(v,i){var h=v/mx*(H-T-B),x=L+gw*i+(gw-bw)/2;if(h>0)g+='<rect x="'+x+'" y="'+(H-B-h)+'" width="'+bw+'" height="'+h+'" rx="'+Math.min(2,bw/2)+'" fill="'+o.color(i)+'"/>';
+    g+='<rect x="'+(L+gw*i)+'" y="0" width="'+gw+'" height="'+H+'" fill="transparent" data-tip="'+esc(o.tips[i])+'"/>'});
+  g+='<text x="2" y="'+(H-4)+'">'+esc(o.first)+'</text><text x="'+(W-2)+'" y="'+(H-4)+'" text-anchor="end">'+esc(o.last)+'</text>';
+  return '<svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img">'+g+'</svg>';
+}
+
+/* 1 + 6. магазины и заметки, с переходом к истории цены */
+function cardShops(list){
+  var m={};list.forEach(function(t){var k=placeKey(t);if(!k)return;if(!m[k])m[k]={k:k,name:placeName(t),s:0,n:0};m[k].s+=t.amount;m[k].n++});
+  var rows=Object.keys(m).map(function(k){return m[k]}).sort(function(a,b){return b.s-a.s}).slice(0,8);if(!rows.length)return '';
+  var mx=rows[0].s;
+  return card('Магазины и заметки','Из Apple Pay, чеков и заметок к расходам. Нажмите — история цены.','<div class="mt">'+rows.map(function(r){
+    return '<div class="trow" data-act="sshop" data-val="'+esc(r.k)+'" style="cursor:pointer"><div class="tn"><b>'+esc(r.name)+'</b><span>'+r.n+' '+plural(r.n,'покупка','покупки','покупок')+' · средний чек '+fmt(r.s/r.n)+'</span><div class="hbar"><i style="width:'+(r.s/mx*100).toFixed(1)+'%;background:var(--exp)"></i></div></div><div class="tv">'+fmt(r.s)+'</div></div>'}).join('')+'</div>');
+}
+function viewShop(){
+  var k=UI.sShop,t=today(),from=addDays(t,-364),all=D.tx.filter(function(x){return isExp(x)&&placeKey(x)===k}).sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:(a.t||0)-(b.t||0)});
+  var name=all.length?placeName(all[all.length-1]):'—',year=all.filter(function(x){return x.date>=from}),ys=year.reduce(function(a,x){return a+x.amount},0);
+  var h='<div class="topbar" style="justify-content:flex-start"><button class="icon solid" data-act="sshop-back" aria-label="Назад">'+I.back+'</button><h1 style="margin-top:4px;font-size:26px">'+esc(name)+'</h1></div>';
+  if(!all.length)return wrap(h+'<div class="empty">Нет покупок</div>');
+  var pr=all.map(function(x){return x.amount}),a3=pr.slice(0,3),z3=pr.slice(-3),f=a3.reduce(function(a,b){return a+b},0)/a3.length,l=z3.reduce(function(a,b){return a+b},0)/z3.length,ch=pr.length>=4&&f?Math.round((l-f)/f*100):null;
+  var months=Math.max(1,Math.min(12,diff(all[0].date,t)/30.4)),perYear=year.length?ys/Math.min(12,Math.max(1,diff(year[0].date,t)/30.4))*12:0;
+  h+='<div class="card"><div class="bigstat"><div><b>'+fmt(median(pr))+'</b><span>обычная цена</span></div><div><b>'+all.length+'</b><span>'+plural(all.length,'покупка','покупки','покупок')+' всего</span></div>'+(ch!=null?'<div><b class="'+(ch>0?'neg':ch<0?'pos':'')+'">'+(ch>0?'+':'')+ch+'%</b><span>цена: первые 3 → последние 3</span></div>':'')+'</div>'+
+    '<p class="small">За последние 12 месяцев: <b style="color:var(--text)">'+fmt(ys)+'</b>, '+year.length+' '+plural(year.length,'раз','раза','раз')+'. При нынешней частоте это ≈ <b style="color:var(--text)">'+fmt(perYear)+'</b> в год.</p></div>';
+  var pts=all.slice(-40);
+  h+=card('Цена каждой покупки',pts.length<all.length?'Последние '+pts.length+' покупок':'',' <div class="mt">'+lineChart({labels:pts.map(function(x){return shortDate(x.date)}),series:[{vals:pts.map(function(x){return x.amount}),color:'var(--s2)',dots:true,marker:true}],tips:pts.map(function(x){return longDate(x.date)+'\n'+fmt(x.amount)+' сум'})})+'</div>');
+  var last=all.slice(-20).reverse();
+  h+=card('Последние покупки',all.length>20?'20 из '+all.length:'','<div class="mt">'+last.map(function(x){return '<div class="trow" data-act="edit-tx" data-id="'+x.id+'" style="cursor:pointer"><div class="tn"><b>'+esc(longDate(x.date))+' '+x.date.slice(0,4)+'</b><span>'+esc(catLabel(x.cat))+'</span></div><div class="tv">'+fmt(x.amount)+'</div></div>'}).join('')+'</div>');
+  return wrap(h);
+}
+
+/* 7. отклонение от вашей нормы (заменяет «что растёт / падает») */
+function cardDeviation(rg){
+  var hist=histMonths(rg.mk,6);if(!hist.length)return '';
+  var t=today(),cur=rg.to>=t,day=cur?P(t).d:31,cutTo=function(r){var d=ds(+r.from.slice(0,4),+r.from.slice(5,7),Math.min(day,dim(+r.from.slice(0,4),+r.from.slice(5,7))));return d<r.to?d:r.to};
+  var now=byTop(txIn(rg.from,cur?t:rg.to,'exp')),avg={};
+  hist.forEach(function(r){var m=byTop(txIn(r.from,cutTo(r),'exp'));Object.keys(m).forEach(function(id){avg[id]=(avg[id]||0)+m[id]/hist.length})});
+  var ids={};Object.keys(now).concat(Object.keys(avg)).forEach(function(i){ids[i]=1});
+  var rows=Object.keys(ids).map(function(id){var c=now[id]||0,a=avg[id]||0;return{id:id,c:c,a:a,p:a>0?Math.round((c-a)/a*100):null}}).filter(function(x){return x.a>=20000||x.c>=20000}).sort(function(a,b){return Math.abs(b.c-b.a)-Math.abs(a.c-a.a)}).slice(0,7);
+  if(!rows.length)return '';
+  var mx=Math.max.apply(null,rows.map(function(x){return x.p==null?100:Math.min(150,Math.abs(x.p))}).concat([20]));
+  return card('Отклонение от нормы',(cur?'По '+day+'-е число — против того же отрезка ':'Против ')+'вашего среднего месяца ('+hist.length+' '+plural(hist.length,'месяц','месяца','месяцев')+' с 10+ расходами). Красное — больше обычного, зелёное — меньше.','<div class="mt">'+rows.map(function(x){
+    var c=C.cat[x.id],nm=c?splitName(c.name).label:'Без категории',p=x.p==null?150:Math.max(-150,Math.min(150,x.p)),w=Math.abs(p)/mx*100;
+    return '<div class="dvrow" data-act="scat" data-val="'+x.id+'" data-tip="'+esc(nm+'\nСейчас: '+fmt(x.c)+'\nОбычно: '+fmt(x.a))+'"><span class="dvn">'+esc(nm)+'</span><span class="dvl">'+(p<0?'<i style="width:'+w+'%;background:var(--pos)"></i>':'')+'</span><span class="dvr">'+(p>0?'<i style="width:'+w+'%;background:var(--neg)"></i>':'')+'</span><span class="dvp '+(p>0?'neg':p<0?'pos':'')+'">'+(x.p==null?'новое':(x.p>0?'+':x.p<0?'−':'')+Math.abs(x.p)+'%')+'</span></div>'}).join('')+'</div>');
+}
+
+/* 3. мелкие траты */
+function cardSmall(list,rg){
+  var LIM=30000,sm=list.filter(function(t){return t.amount<LIM}),s=sm.reduce(function(a,t){return a+t.amount},0),tot=list.reduce(function(a,t){return a+t.amount},0);if(sm.length<3)return '';
+  var p=pct(s,tot);
+  return card('Мелкие траты','Покупки до '+fmt(LIM)+' сум','<div class="rbig" style="font-size:28px">'+fmt(s)+' <small>сум</small></div><p class="small" style="margin-top:2px">'+sm.length+' '+plural(sm.length,'покупка','покупки','покупок')+' · '+p+'% всех расходов · в среднем '+fmt(s/sm.length)+'</p><div class="mbar" style="height:10px"><i style="width:'+Math.max(2,p)+'%;background:var(--s4)"></i></div>');
+}
+
+/* 16. найденные регулярные платежи */
+function recurring(){
+  var mk=mkOf(today()),months=[];for(var k=1;k<=4;k++)months.push(addMonths(mk,-k));
+  var from=months[3]+'-01',g={};
+  D.tx.forEach(function(t){if(!isExp(t)||t.date<from)return;var key=placeKey(t);if(!key)return;(g[key]||(g[key]=[])).push(t)});
+  var out=[];Object.keys(g).forEach(function(key){var l=g[key],ms={};l.forEach(function(t){ms[mkOf(t.date)]=1});var hit=months.filter(function(m){return ms[m]}).length;if(hit<3)return;
+    var per={};l.forEach(function(t){var m=mkOf(t.date);per[m]=(per[m]||0)+t.amount});var vals=months.filter(function(m){return per[m]}).map(function(m){return per[m]}),md=median(vals);
+    if(!md||vals.filter(function(v){return Math.abs(v-md)/md<=0.25}).length<Math.max(2,vals.length-1))return;
+    if(l.length/hit>1.5)return; /* частые покупки (кофе, кино) — не регулярный платёж */
+    var one=median(l.map(function(t){return t.amount}));if(l.filter(function(t){return Math.abs(t.amount-one)/one<=0.2}).length<l.length*0.75)return;
+    out.push({name:placeName(l[l.length-1]),amt:md,day:Math.round(median(l.map(function(t){return P(t.date).d}))),paid:!!l.filter(function(t){return mkOf(t.date)===mk}).length})});
+  return out.sort(function(a,b){return b.amt-a.amt});
+}
+function cardRecurring(){
+  var r=recurring();if(!r.length)return '';var tot=r.reduce(function(a,x){return a+x.amt},0);
+  return card('Регулярные платежи','Найдены сами: повторяются каждый месяц на похожую сумму','<div class="mt">'+r.slice(0,8).map(function(x){return '<div class="trow"><div class="tn"><b>'+esc(x.name)+'</b><span>≈ '+x.day+'-го числа · '+(x.paid?'<span class="pos">в этом месяце уже был</span>':'ещё не было в этом месяце')+'</span></div><div class="tv">'+fmt(x.amt)+'</div></div>'}).join('')+
+    '<div class="trow"><div class="tn"><b>Итого обязательных в месяц</b></div><div class="tv">'+fmt(tot)+'</div></div></div>');
+}
+
+/* 9. год к году */
+function cardYoYMonth(rg){
+  var t=today(),cur=rg.to>=t,y=+rg.mk.slice(0,4),m=+rg.mk.slice(5,7),pmk=(y-1)+'-'+pad(m),pr=mRange(pmk),pt=cur?ds(y-1,m,Math.min(P(t).d,dim(y-1,m))):pr.to;
+  var a=sumIn(rg.from,cur?t:rg.to,'exp'),b=sumIn(pr.from,pt,'exp');if(!b)return '';
+  var d=pct(a-b,b),mx=Math.max(a,b);
+  return card('Год к году',MON[m-1]+' '+y+' против '+MON[m-1].toLowerCase()+' '+(y-1)+(cur?', по '+P(t).d+'-е число':''),
+    '<div class="mt"><div class="trow"><div class="tn"><b>'+(y-1)+'</b><div class="hbar"><i style="width:'+(b/mx*100)+'%;background:var(--other)"></i></div></div><div class="tv">'+fmt(b)+'</div></div><div class="trow"><div class="tn"><b>'+y+'</b><div class="hbar"><i style="width:'+(a/mx*100)+'%;background:var(--exp)"></i></div></div><div class="tv">'+fmt(a)+'<span class="'+(d>0?'neg':d<0?'pos':'muted')+'">'+(d>0?'▲ +':d<0?'▼ ':'')+d+'%</span></div></div></div>');
+}
+function cardYoYYear(rg){
+  var y=+rg.from.slice(0,4),a=[],b=[],tips=[],has=false;
+  for(var m=1;m<=12;m++){var r=mRange(y+'-'+pad(m)),q=mRange((y-1)+'-'+pad(m)),va=sumIn(r.from,r.to,'exp'),vb=sumIn(q.from,q.to,'exp');if(vb)has=true;a.push(va);b.push(vb);tips.push(MON[m-1]+'\n'+(y-1)+': '+fmt(vb)+'\n'+y+': '+fmt(va))}
+  if(!has)return '';var ta=a.reduce(function(s,v){return s+v},0),tb=b.reduce(function(s,v){return s+v},0);
+  return card('Год к году',y+': '+fmt(ta)+' · '+(y-1)+': '+fmt(tb),'<div class="mt">'+barChart({labels:MONS,series:[{vals:b,color:'var(--other)'},{vals:a,color:'var(--exp)'}],tips:tips})+'</div>'+legend([{name:String(y-1),color:'var(--other)'},{name:String(y),color:'var(--exp)'}]));
+}
+
+/* 10. доли категорий по месяцам */
+function cardShares(endMk,n){
+  var mks=[];for(var k=n-1;k>=0;k--)mks.push(addMonths(endMk,-k));
+  var per=mks.map(function(mk){var r=mRange(mk);return byTop(txIn(r.from,r.to,'exp'))}),tot={};per.forEach(function(m){Object.keys(m).forEach(function(id){tot[id]=(tot[id]||0)+m[id]})});
+  var top=Object.keys(tot).sort(function(a,b){return tot[b]-tot[a]}).slice(0,5);if(!top.length)return '';
+  var W=340,H=160,B=20,gw=W/n,bw=Math.min(34,gw*0.68),g='';
+  per.forEach(function(m,i){var s=0;Object.keys(m).forEach(function(id){s+=m[id]});var x=gw*i+(gw-bw)/2,y=H-B;if(!s){g+='<text x="'+(x+bw/2)+'" y="'+(H-5)+'" text-anchor="middle">'+MONS[+mks[i].slice(5)-1]+'</text>';return}
+    var parts=top.map(function(id){return{id:id,v:m[id]||0}}),rest=s-parts.reduce(function(a,p){return a+p.v},0);parts.push({id:null,v:rest});
+    var tip=mTitle(mks[i]);parts.forEach(function(p){if(p.v<=0)return;var h=p.v/s*(H-B-6);y-=h;var c=p.id?C.cat[p.id]:null;tip+='\n'+(c?splitName(c.name).label:'Другое')+': '+pct(p.v,s)+'%';g+='<rect x="'+x+'" y="'+(y+1)+'" width="'+bw+'" height="'+Math.max(0,h-2)+'" rx="3" fill="'+(p.id?colorOf(p.id):'var(--other)')+'"/>'});
+    g+='<text x="'+(x+bw/2)+'" y="'+(H-5)+'" text-anchor="middle">'+MONS[+mks[i].slice(5)-1]+'</text><rect x="'+gw*i+'" y="0" width="'+gw+'" height="'+H+'" fill="transparent" data-tip="'+esc(tip)+'"/>'});
+  return card('Доли категорий по месяцам','Как меняется структура трат','<div class="mt"><svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img">'+g+'</svg></div>'+legend(top.map(function(id){var c=C.cat[id];return{name:c?splitName(c.name).label:'—',color:colorOf(id)}}).concat([{name:'Другое',color:'var(--other)'}])));
+}
+
+/* 12. лимит по периодам */
+function cardLimitPeriods(){
+  if(!D.limit)return '';var t=today(),ps=compute().filter(function(p){return p.start<=t}).slice(-8);if(ps.length<2)return '';
+  var vals=ps.map(function(p){var r=p.rows.filter(function(x){return x.date<=t});return r.reduce(function(a,x){return a+x.lim-(x.spent||0)},0)});
+  return card('Лимит по периодам','Сэкономлено (+) или перерасход (−) в каждом периоде; последний — по сегодня','<div class="mt">'+pnBars({vals:vals,labels:ps.map(function(p){return P(p.start).d+' '+MONS[P(p.start).m-1]}),lab:function(v){return (v>0?'+':v<0?'−':'')+fmtK(Math.abs(v))},tips:ps.map(function(p,i){return range(p)+'\n'+(vals[i]>=0?'сэкономлено ':'перерасход ')+fmt(Math.abs(vals[i]))})})+'</div>');
+}
+/* 13. эффект зарплаты: траты по дням периода */
+function cardSalary(){
+  if(!D.limit)return '';var t=today(),all=compute(),loc=locate(all,t),p=loc.cur&&diff(loc.cur.start,t)>=9?loc.cur:all.filter(function(x){return x.end<t}).slice(-1)[0];if(!p)return '';
+  var rows=p.rows.filter(function(r){return r.date<=t}),vals=rows.map(function(r){return r.spent||0});if(vals.length<10)return '';
+  var f=vals.slice(0,5),l=vals.slice(-5),fa=f.reduce(function(a,b){return a+b},0)/5,la=l.reduce(function(a,b){return a+b},0)/5,n=vals.length;
+  return card('Эффект зарплаты','Траты по дням периода '+range(p)+(p.end>=t?' (по сегодня)':''),'<div class="mt">'+colBars({vals:vals,color:function(i){return i<5||i>=n-5?'var(--exp)':'var(--other)'},tips:rows.map(function(r){return shortDate(r.date)+'\n'+fmt(r.spent||0)}),first:shortDate(p.start),last:shortDate(rows[n-1].date)})+'</div>'+
+    '<div class="tiles mt"><div class="tile"><b>'+fmtK(fa)+'/день</b><span>первые 5 дней</span></div><div class="tile"><b>'+fmtK(la)+'/день</b><span>последние 5 дней</span></div></div>');
+}
+
+/* 15. правило 50/30/20 */
+function cardRule(rg){
+  var inc=sumIn(rg.from,rg.to,'inc');if(!inc)return '';
+  var need=0,want=0,none=0;txIn(rg.from,rg.to,'exp').forEach(function(t){var g=grpOf(t.cat);if(g==='need')need+=t.amount;else if(g==='want')want+=t.amount;else none+=t.amount});
+  var save=inc-need-want-none,pn=pct(need,inc),pw=pct(want,inc),pu=pct(none,inc),ps=pct(save,inc);
+  var bar=function(parts){var tot=parts.reduce(function(a,p){return a+Math.max(0,p[0])},0),k=tot>100?100/tot:1;return '<div class="split" style="height:22px;border-radius:7px">'+parts.filter(function(p){return p[0]>0}).map(function(p){var w=p[0]*k;return '<i style="width:'+w+'%;background:'+p[1]+';color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;overflow:hidden">'+(w>=9?p[0]+'%':'')+'</i>'}).join('')+'</div>'};
+  return card('50 / 30 / 20','Ориентир: 50% дохода — необходимое, 30% — желания, 20% — сбережения. Доход: '+fmt(inc),
+    '<div class="label mt2">У вас</div><div class="mt">'+bar([[pn,'var(--s1)'],[pw,'var(--s2)'],[pu,'var(--other)'],[Math.max(0,ps),'var(--s3)']])+'</div>'+
+    '<div class="label mt">Ориентир</div><div class="mt">'+bar([[50,'var(--s1)'],[30,'var(--s2)'],[20,'var(--s3)']])+'</div>'+
+    legend([{name:'Необходимое '+pn+'%',color:'var(--s1)'},{name:'Желания '+pw+'%',color:'var(--s2)'}].concat(pu?[{name:'Не отмечено '+pu+'%',color:'var(--other)'}]:[]).concat([{name:(save>=0?'Сбережения ':'Расходы больше дохода на ')+Math.abs(ps)+'%',color:save>=0?'var(--s3)':'var(--neg)'}]))+
+    (pu?'<p class="small">Отметьте, что необходимое, а что желания: «Настройки → Категории» → категория → «Группа».</p>':''));
+}
+
+/* 17. поток денег (Sankey): доходы → группы → категории */
+function cardFlow(rg){
+  var incs=byTop(txIn(rg.from,rg.to,'inc')),inc=0;Object.keys(incs).forEach(function(k){inc+=incs[k]});
+  var ex=txIn(rg.from,rg.to,'exp'),nxOut=0;D.tx.forEach(function(t){if(t.type==='exp'&&isNX(t.cat)&&t.date>=rg.from&&t.date<=rg.to)nxOut+=t.amount});
+  if(!inc||(!ex.length&&!nxOut))return '';
+  var G={need:{n:'Необходимое',c:'var(--s1)',v:0,cats:{}},want:{n:'Желания',c:'var(--s2)',v:0,cats:{}},none:{n:'Без группы',c:'var(--other)',v:0,cats:{}}};
+  ex.forEach(function(t){var g=G[grpOf(t.cat)||'none'],k=topId(t.cat);g.v+=t.amount;g.cats[k]=(g.cats[k]||0)+t.amount});
+  var out=G.need.v+G.want.v+G.none.v+nxOut,rest=inc-out;
+  var left=Object.keys(incs).sort(function(a,b){return incs[b]-incs[a]}).map(function(k){var c=C.cat[k];return{n:c?splitName(c.name).label:'Доход',v:incs[k],c:'var(--inc)'}});
+  if(left.length>3){var o=left.slice(3).reduce(function(a,x){return a+x.v},0);left=left.slice(0,3).concat([{n:'Другие доходы',v:o,c:'var(--inc)'}])}
+  if(rest<0)left.push({n:'Из запаса',v:-rest,c:'var(--neg)'});
+  var mid=[G.need,G.want,G.none].filter(function(g){return g.v>0}).map(function(g){return{n:g.n,v:g.v,c:g.c,cats:g.cats}});
+  if(nxOut)mid.push({n:'Инвестиции',v:nxOut,c:'var(--s7)',cats:{}});if(rest>0)mid.push({n:'Остаток',v:rest,c:'var(--s3)',cats:{}});
+  var right=[];mid.forEach(function(m){var ks=Object.keys(m.cats).sort(function(a,b){return m.cats[b]-m.cats[a]}),top=ks.slice(0,3),o=ks.slice(3).reduce(function(a,k){return a+m.cats[k]},0);
+    top.forEach(function(k){var c=C.cat[k];right.push({n:c?splitName(c.name).label:'—',v:m.cats[k],c:m.c,m:m})});if(o>0)right.push({n:'другое',v:o,c:m.c,m:m})});
+  var S=Math.max(inc,out),W=340,gap=5,H=Math.max(190,right.length*17+20),k=Math.min.apply(null,[left,mid,right].map(function(col){return (H-gap*Math.max(0,col.length-1))/S}));
+  function lay(nodes){var y=0;nodes.forEach(function(d){d.h=d.v*k;d.y=y;y+=d.h+gap})}
+  lay(left);lay(mid);lay(right);
+  var g='',lo=left.map(function(){return 0}),mi=mid.map(function(){return 0}),mo=mid.map(function(){return 0}),X1=8,X2=150,X3=262;
+  function band(xa,ya,xb,yb,w,c){var cx=(xa+xb)/2;return '<path d="M'+xa+' '+(ya+w/2)+'C'+cx+' '+(ya+w/2)+','+cx+' '+(yb+w/2)+','+xb+' '+(yb+w/2)+'" stroke="'+c+'" stroke-opacity=".3" stroke-width="'+Math.max(.5,w)+'" fill="none"/>'}
+  left.forEach(function(l,i){mid.forEach(function(m,j){var w=l.v*m.v/S*k;if(w<=0)return;g+=band(X1,l.y+lo[i],X2,m.y+mi[j],w,m.c);lo[i]+=w;mi[j]+=w})});
+  right.forEach(function(r){var j=mid.indexOf(r.m),m=mid[j];g+=band(X2+8,m.y+mo[j],X3,r.y,r.h,r.c);mo[j]+=r.h});
+  left.forEach(function(d){g+='<rect x="0" y="'+d.y+'" width="8" height="'+Math.max(1,d.h)+'" rx="2" fill="'+d.c+'" data-tip="'+esc(d.n+'\n'+fmt(d.v))+'"/>'+(d.h>=12?'<text x="13" y="'+(d.y+11)+'" style="fill:var(--text);font-weight:600">'+esc(d.n.length>16?d.n.slice(0,15)+'…':d.n)+'</text>':'')});
+  mid.forEach(function(d){g+='<rect x="'+X2+'" y="'+d.y+'" width="8" height="'+Math.max(1,d.h)+'" rx="2" fill="'+d.c+'" data-tip="'+esc(d.n+'\n'+fmt(d.v))+'"/>'});
+  right.forEach(function(d){g+='<rect x="'+X3+'" y="'+d.y+'" width="6" height="'+Math.max(1,d.h)+'" rx="2" fill="'+d.c+'" data-tip="'+esc(d.n+'\n'+fmt(d.v))+'"/>'+(d.h+gap>=12?'<text x="'+(X3+10)+'" y="'+(d.y+d.h/2+3.5)+'" style="fill:var(--text)">'+esc(d.n.length>11?d.n.slice(0,10)+'…':d.n)+'</text>':'')});
+  return card('Поток денег','Доходы → на что ушли → главные категории. Нажмите на полосу — сумма.','<div class="mt"><svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img">'+g+'</svg></div>'+legend(mid.map(function(m){return{name:m.n+' '+fmtK(m.v),color:m.c}})));
+}
+
+/* 14. рекорды за всё время */
+function cardRecords(){
+  var ex=D.tx.filter(isExp);if(ex.length<20)return '';
+  var big=ex.reduce(function(a,x){return !a||x.amount>a.amount?x:a},null),dd={};ex.forEach(function(x){dd[x.date]=(dd[x.date]||0)+x.amount});
+  var bd=Object.keys(dd).sort(function(a,b){return dd[b]-dd[a]})[0],cur=mkOf(today()),ms={},cnt={};
+  ex.forEach(function(x){var m=mkOf(x.date);if(m===cur)return;ms[m]=(ms[m]||0)+x.amount;cnt[m]=(cnt[m]||0)+1});
+  var full=Object.keys(ms).filter(function(m){return cnt[m]>=10}),cheap=full.sort(function(a,b){return ms[a]-ms[b]})[0];
+  var sv=null;Object.keys(ms).forEach(function(m){var r=mRange(m),i=sumIn(r.from,r.to,'inc');if(i>0&&cnt[m]>=10){var v=i-ms[m];if(!sv||v>sv.v)sv={m:m,v:v}}});
+  var best=0,run=0;if(D.limit)compute().forEach(function(p){p.rows.forEach(function(r){if(r.date>today())return;if(r.spent!==null&&r.spent<=r.lim){run++;if(run>best)best=run}else if(r.spent!==null)run=0})});
+  var rows=[['Самая крупная покупка',fmt(big.amount),shortDate(big.date)+' '+big.date.slice(0,4)+' · '+(big.note||catLabel(big.cat))],['Самый дорогой день',fmt(dd[bd]),longDate(bd)+' '+bd.slice(0,4)]];
+  if(cheap)rows.push(['Самый экономный месяц',fmt(ms[cheap]),mTitle(cheap)]);
+  if(sv&&sv.v>0)rows.push(['Больше всего отложено',fmt(sv.v),mTitle(sv.m)]);
+  if(best)rows.push(['Лучшая серия в лимите',best+' '+plural(best,'день','дня','дней'),'подряд без перерасхода']);
+  return card('Рекорды','За всё время в приложении','<div class="mt">'+rows.map(function(r){return '<div class="trow"><div class="tn"><b>'+esc(r[0])+'</b><span>'+esc(r[2])+'</span></div><div class="tv">'+esc(r[1])+'</div></div>'}).join('')+'</div>');
+}
+
+/* 18. итоги года */
+function cardYearReview(rg){
+  var y=rg.from.slice(0,4),t=today(),to=rg.to<t?rg.to:t,ex=txIn(rg.from,to,'exp');if(ex.length<10)return '';
+  var tot=ex.reduce(function(a,x){return a+x.amount},0),inc=sumIn(rg.from,to,'inc'),bt=byTop(ex),topC=Object.keys(bt).sort(function(a,b){return bt[b]-bt[a]})[0],tc=C.cat[topC];
+  var pl={};ex.forEach(function(x){var k=placeKey(x);if(!k)return;if(!pl[k])pl[k]={n:placeName(x),c:0};pl[k].c++});var fav=Object.keys(pl).sort(function(a,b){return pl[b].c-pl[a].c})[0];
+  var dd={};ex.forEach(function(x){dd[x.date]=(dd[x.date]||0)+x.amount});var bd=Object.keys(dd).sort(function(a,b){return dd[b]-dd[a]})[0];
+  var best=0,cur=0;if(D.limit)compute().forEach(function(p){p.rows.forEach(function(r){if(r.date<rg.from||r.date>to)return;if(r.spent!==null&&r.spent<=r.lim){cur++;if(cur>best)best=cur}else if(r.spent!==null)cur=0})});
+  var tiles=[[fmtK(tot),'потрачено за год'],[tc?splitName(tc.name).label:'—','главная категория'+(tc?' · '+pct(bt[topC],tot)+'%':'')],[fav?pl[fav].n:'—','любимое место'+(fav?' · '+pl[fav].c+' '+plural(pl[fav].c,'раз','раза','раз'):'')],[bd?fmtK(dd[bd]):'—','самый дорогой день'+(bd?' · '+shortDate(bd):'')]];
+  if(D.limit)tiles.push([best+' '+plural(best,'день','дня','дней'),'лучшая серия в лимите']);if(inc)tiles.push([fmtS(inc-tot),'доходы − расходы']);
+  return '<div class="card wrapped"><h3>Ваш '+y+'</h3><p class="small" style="margin-top:4px">Итоги года'+(rg.to>t?' — по сегодня':'')+'</p><div class="tiles mt">'+tiles.map(function(x){return '<div class="tile"><b>'+esc(x[0])+'</b><span>'+esc(x[1])+'</span></div>'}).join('')+'</div></div>';
+}
+
+/* запас и цели в «Графике» */
+function cardReserve(){
+  var R=reserve();if(!D.tx.length)return '';var tot=Math.max(1,R.hand+R.inv);
+  return card('Запас',(R.months!=null?'≈ '+String(Math.round(R.months*10)/10).replace('.',',')+' мес. ваших средних трат · ':'')+'нажмите — цели','<div class="rbig" style="font-size:28px">'+fmt(R.total)+' <small>сум</small></div>'+(R.inv>0?'<div class="split mt"><i style="width:'+Math.max(0,R.hand)/tot*100+'%;background:var(--s3)"></i><i style="width:'+R.inv/tot*100+'%;background:var(--s7)"></i></div>':'')+
+    '<div class="mt">'+kv('<i class="lg-dot" style="background:var(--s3)"></i>На руках',fmt(R.hand))+(R.inv>0?kv('<i class="lg-dot" style="background:var(--s7)"></i>В инвестициях',fmt(R.inv)):'')+
+    D.goals.map(function(g){var p=g.target?Math.min(100,Math.round((g.saved||0)/g.target*100)):0;return '<div class="goal" style="cursor:inherit"><div class="between"><b>'+esc(g.name)+'</b><b>'+p+'%</b></div><div class="mbar"><i style="width:'+p+'%;background:var(--s1)"></i></div></div>'}).join('')+'</div>','go-res');
 }
 
 /* ================= settings ================= */
@@ -1021,7 +1243,7 @@ function viewSettings(){
   if(UI.setView==='ap')return viewAp();
   if(UI.setView==='pin')return viewPinSet();
   var h='<h1>Настройки</h1><p class="sub">&nbsp;</p>';
-  if(UI.upd){var rel=(UI.upd.releases||[]).filter(function(r){return r.v>APP_VERSION});
+  if(UI.upd){var rel=(UI.upd.releases||[]).filter(function(r){return vcmp(r.v,APP_VERSION)>0});
     h+='<div class="card upd"><h3>Доступно обновление · версия '+UI.upd.version+'</h3><p class="small">Сейчас установлена версия '+APP_VERSION+'.</p>'+
       rel.map(function(r){return '<div class="label mt">Версия '+r.v+(r.date?' · '+shortDate(r.date):'')+'</div><ul class="notes">'+(r.notes||[]).map(function(n){return '<li>'+esc(n)+'</li>'}).join('')+'</ul>'}).join('')+
       '<button class="btn block mt" data-act="do-update"'+(UI.updating?' disabled':'')+'>'+(UI.updating?'Обновляю…':'Обновить')+'</button><p class="small">Данные не пропадут.</p></div>';
@@ -1115,6 +1337,7 @@ function viewCatEdit(){
   h+='<div class="label mt2">Иконка'+(isNew&&!e.icon?' <span class="muted">· подобрана по названию, можно выбрать другую</span>':'')+'</div><div class="igrid" style="--cc:'+colorOf(parent?topId(parent):c?topId(c.id):'')+'">'+Object.keys(ICONS).map(function(k){return '<button class="ig'+(k===ck?' on':'')+'" data-act="cat-icon" data-val="'+k+'" aria-label="'+k+'">'+svgI(k)+'</button>'}).join('')+'</div>';
   if(isNew)h+='<button class="btn block mt2" data-act="cat-save">Создать</button>';
   if(c){
+    if(type==='exp'&&!isNX(c.id)){var pg=c.parent&&C.cat[c.parent]&&C.cat[c.parent].grp;h+='<div class="label mt2">Группа для «50/30/20»'+(c.parent&&!c.grp&&pg?' <span class="muted">· как у родителя: '+(pg==='need'?'необходимое':'желания')+'</span>':'')+'</div><div class="seg mt">'+seg('cat-grp','need','Необходимое',c.grp||'')+seg('cat-grp','want','Желания',c.grp||'')+seg('cat-grp','','Не выбрано',c.grp||'')+'</div>'}
     if(type==='exp')h+='<div class="row mt2"><span>Учитывать в дневном лимите</span><button class="sw'+(c.nl?'':' on')+'" data-act="cat-limit" data-id="'+c.id+'"></button></div>';
     h+='<div class="row"><span>Порядок</span><div class="btnrow"><button class="btn sm ghost" data-act="cat-move" data-val="-1">↑ Выше</button><button class="btn sm ghost" data-act="cat-move" data-val="1">↓ Ниже</button></div></div>';
     if(!c.parent&&!c.archived)h+='<button class="btn ghost block mt" data-act="cat-sub">+ Добавить подкатегорию</button>';
@@ -1216,7 +1439,7 @@ function render(){
     if(UI.tab==='ops'&&UI.search===null)html+='<button class="fab" data-act="add" aria-label="Добавить операцию">+</button>';
     html+=tabbar();
   }
-  app.innerHTML=html;renderOv();renderLock();
+  app.innerHTML=html;renderOv();renderLock();if(UI.fabWant)fabTry();
   if(k){var el=app.querySelector('[data-k="'+k+'"]');if(el){try{el.focus({preventScroll:true});var n=el.value.length;el.setSelectionRange(n,n)}catch(e){}}}
 }
 function renderOv(){
@@ -1233,7 +1456,7 @@ var updT=0;
 function checkUpdate(){
   if(location.protocol==='file:'||Date.now()-updT<120000)return;updT=Date.now();
   fetch('version.json?'+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(v){
-    var nu=v&&+v.version>APP_VERSION?v:null;if(!!nu!==!!UI.upd||(nu&&UI.upd&&nu.version!==UI.upd.version)){UI.upd=nu;if(!UI.editor)render()}
+    var nu=v&&vcmp(v.version,APP_VERSION)>0?v:null;if(!!nu!==!!UI.upd||(nu&&UI.upd&&nu.version!==UI.upd.version)){UI.upd=nu;if(!UI.editor)render()}
   }).catch(function(){});
 }
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
@@ -1271,10 +1494,10 @@ function viewStatsAdmin(){
   if(st.busy)return wrap(h+'<div class="loading"><div class="spin"></div></div>');
   if(st.err)return wrap(h+'<div class="card"><p class="small" style="margin-top:0">'+esc(st.err)+'</p><button class="btn ghost block mt" data-act="stats-reload">Повторить</button></div>');
   var d=st.data;if(!d)return wrap(h);
-  var vs=Object.keys(d.versions||{}).sort(function(a,b){return b-a});
+  var vs=Object.keys(d.versions||{}).sort(function(a,b){return vcmp(b,a)});
   h+='<div class="card"><div class="limhead" style="margin-top:0"><b>'+d.total+'</b> '+plural(d.total,'установка','установки','установок')+' всего</div>'+
     kv('Пользовались сегодня',String(d.active1))+kv('За 7 дней',String(d.active7))+kv('За 30 дней',String(d.active30))+kv('Новых за 7 дней',String(d.new7))+'</div>';
-  if(vs.length)h+='<div class="card"><h3>Версии</h3><p class="small">У кого какая версия — среди пользовавшихся за 30 дней.</p><div class="mt">'+vs.map(function(v){return kv('Версия '+v+(+v===APP_VERSION?' (текущая)':''),String(d.versions[v]))}).join('')+'</div></div>';
+  if(vs.length)h+='<div class="card"><h3>Версии</h3><p class="small">У кого какая версия — среди пользовавшихся за 30 дней.</p><div class="mt">'+vs.map(function(v){return kv('Версия '+v+(String(v)===APP_VERSION?' (текущая)':''),String(d.versions[v]))}).join('')+'</div></div>';
   h+='<p class="small" style="margin:0 4px">Считаются установки, которые открывались с интернетом; ваша тоже в счёте. Номер установки случайный, данных пользователей сервер не получает.</p>'+
     '<button class="btn ghost block mt2" data-act="stats-reload">Обновить</button>';
   return wrap(h);
@@ -1293,7 +1516,7 @@ var A={
   'search-close':function(){UI.search=null},
   add:function(el){var d=el.dataset.date||(UI.tab==='ops'&&UI.ov==='cal'&&UI.calSel?UI.calSel:today());openEditor({date:d});UI.sheet=null;return 'ov'},
   'edit-tx':function(el){openEditor({id:el.dataset.id});return 'ov'},
-  'paste-rc':function(){
+  'paste-rc':function(){fabHide();
     if(!navigator.clipboard||!navigator.clipboard.readText){toast('Буфер недоступен в этом браузере');return}
     navigator.clipboard.readText().then(function(txt){
       txt=String(txt||'');if(txt.trim().length<10){toast('В буфере нет чека — сначала «Поделиться» → «В бюджет»');return}
@@ -1422,9 +1645,12 @@ var A={
   'open-bak':function(){UI.setView='bak';window.scrollTo(0,0)},
   sp:function(el){UI.sp=el.dataset.val},
   snav:function(el){var n=+el.dataset.val,a=UI.sAnchor;UI.sAnchor=UI.sp==='week'?addDays(a,7*n):UI.sp==='year'?((+a.slice(0,4)+n)+'-01-01'):(addMonths(mkOf(a),n)+'-01')},
-  stype:function(el){UI.sType=el.dataset.val;UI.sCat=null},
+  stype:function(el){UI.sType=el.dataset.val;UI.sCat=null;UI.sShop=null},
   scat:function(el){UI.sCat=el.dataset.val;window.scrollTo(0,0)},
   'scat-back':function(){UI.sCat=null},
+  sshop:function(el){UI.sShop=el.dataset.val;window.scrollTo(0,0)},
+  'sshop-back':function(){UI.sShop=null},
+  'go-res':function(){UI.tab='settings';UI.setView='res';UI.sShop=null;window.scrollTo(0,0)},
   'open-cats':function(){UI.setView='cats';window.scrollTo(0,0)},
   'cats-back':function(){UI.setView=null},
   'pin-on':function(){UI.lock={mode:'new',step:1,setup:true,buf:''}},
@@ -1440,6 +1666,7 @@ var A={
   'rec-save':function(){recSave()},
   'fid-go':function(){fidUnlock(false)},
   ctype:function(el){UI.catType=el.dataset.val},
+  'cat-grp':function(el){var c=UI.catEdit&&C.cat[UI.catEdit.id];if(!c)return;if(el.dataset.val)c.grp=el.dataset.val;else delete c.grp;persist();return 'ov'},
   'cat-limit':function(el){var c=C.cat[el.dataset.id];if(!c)return;var p=c.parent&&C.cat[c.parent];if(p&&p.nl){toast('Сначала включи «'+splitName(p.name).label+'»');return}c.nl=!c.nl;rebuild();persist();return UI.catEdit?'both':undefined},
   'cat-icon':function(el){var e=UI.catEdit,c=e.id&&C.cat[e.id];if(!c){e.icon=el.dataset.val;return 'ov'}c.icon=el.dataset.val;rebuild();persist()},
   'cat-edit':function(el){UI.catEdit={id:el.dataset.id};delete UI.d.cname;return 'ov'},
@@ -1514,7 +1741,7 @@ async function init(){
   if(fresh){try{var old=JSON.parse(localStorage.getItem('budget-tracker-v1')||'null');if(old&&old.settings&&Array.isArray(old.settings.periods)&&old.settings.periods.length){D.limit=old.settings;persist()}}catch(e){}}
   var sc=idb?await idbGet('sec'):null;if(!sc){try{sc=JSON.parse(localStorage.getItem('budget-sec')||'null')}catch(e){}}SEC=sc||{};
   if(SEC.pin)UI.lock={mode:'unlock',buf:''};
-  rebuild();reconcile();UI.loaded=true;render();
+  rebuild();reconcile();UI.loaded=true;fabWant();render();
   if(SEC.pin&&SEC.fid)setTimeout(function(){fidUnlock(true)},350);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(function(){});

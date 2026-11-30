@@ -25,7 +25,7 @@ export default {
         try { b = JSON.parse(await req.text()); } catch {}
         const id = String(b.id || '');
         if (!/^[a-z0-9]{12,40}$/.test(id)) return json({ error: 'id' }, 400);
-        const v = Math.max(0, Math.min(9999, parseInt(b.v, 10) || 0));
+        const v = /^\d{1,4}(\.\d{1,4}){0,6}$/.test(String(b.v)) ? String(b.v) : '0'; // 15, 17.1, 17.17.1
         const t = day(), k = 'i:' + id;
         const old = await env.STATS.getWithMetadata(k);
         const m = old.metadata || null;
