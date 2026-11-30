@@ -3,6 +3,7 @@
 // Ключ: если задан секрет KEY — используется он. Иначе сервер запоминает первый
 // присланный ключ (от 16 символов) и дальше принимает только его.
 //   POST /add   — команда iPhone присылает платёж {amount, merchant}
+//                 или текст чека Payme / Paynet {text} (разбирает приложение)
 //   GET  /list  — приложение забирает платежи
 //   POST /ack   — приложение подтверждает {ids:[...]}, записи удаляются
 //   POST /rekey — замена ключа {key: новый} (с текущим ключом в X-Key)
@@ -24,6 +25,22 @@ const json = (data, status = 200) =>
 function amt(v) {
   let s = String(v ?? '').replace(/[^\d.,]/g, '').replace(/[.,]\d{1,2}$/, '');
   return +s.replace(/\D/g, '') || 0;
+}
+
+// сумма из текста чека — только для подсказки виджету; точный разбор делает приложение
+function receiptAmt(text) {
+  const T = String(text || '').replace(/[\u00a0\u202f]/g, ' '), low = T.toLowerCase(), vals = [];
+  const fj = T.match(/(?:jami to.?lov)\s*[:\n ]*\s*(\d[\d ,.]*\d)/i);
+  if (fj) return +fj[1].trim().replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '') || 0;
+  const re = /(\d{1,3}(?:[ ]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(?:сум|сўм|uzs|sum)(?![a-zа-яё])/gi;
+  let m;
+  while ((m = re.exec(T))) {
+    const a = T.lastIndexOf('\n', m.index) + 1, b = T.indexOf('\n', m.index), line = T.slice(a, b < 0 ? T.length : b).toLowerCase();
+    if (!/месяц|лимит|комисс|баланс|кэшб|кешб|бонус/.test(line)) vals.push({ v: +m[1].replace(/\D/g, ''), i: m.index });
+  }
+  const it = low.search(/итого|jami|к оплате|сумма оплаты/), after = it >= 0 ? vals.find(x => x.i > it && x.v > 0) : null;
+  const lab = T.match(/(?:цена|банковские карты|сумма платежа)\s*[:\n ]\s*(\d[\d ]*\d|\d)/i);
+  return after ? after.v : lab ? +lab[1].replace(/\D/g, '') : vals.reduce((a, x) => Math.max(a, x.v), 0);
 }
 
 async function body(req) {
@@ -59,6 +76,8 @@ export default {
       const t = Date.now();
       const id = t.toString(36) + crypto.randomUUID().slice(0, 6);
       const item = { id, t, amount: String(b.amount ?? '').slice(0, 40), merchant: String(b.merchant ?? '').slice(0, 100) };
+      if (b.text) item.text = String(b.text).slice(0, 6000);
+      if (!item.text && !amt(item.amount)) return json({ error: 'empty' }, 400);
       await env.QUEUE.put('tx:' + id, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 30 });
       return json({ ok: true, id });
     }
@@ -75,7 +94,8 @@ export default {
       const list = await env.QUEUE.list({ prefix: 'tx:' });
       const items = (await Promise.all(list.keys.map(k => env.QUEUE.get(k.name, 'json')))).filter(Boolean);
       const fresh = items.filter(it => it.t > (sum.t || 0));
-      sum.pend = { n: fresh.length, sum: fresh.reduce((a, it) => a + amt(it.amount), 0), items: fresh.map(it => ({ t: it.t, a: amt(it.amount) })) };
+      const a = it => amt(it.amount) || (it.text ? receiptAmt(it.text) : 0);
+      sum.pend = { n: fresh.length, sum: fresh.reduce((s, it) => s + a(it), 0), items: fresh.map(it => ({ t: it.t, a: a(it) })) };
       return json(sum);
     }
     if (url.pathname === '/list' && req.method === 'GET') {
