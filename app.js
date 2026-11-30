@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='16'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -68,7 +68,7 @@ function normalize(d){
   d.v=2;d.cats=Array.isArray(d.cats)?d.cats:[];d.tx=Array.isArray(d.tx)?d.tx:[];d.zero=d.zero||{};
   if(d.limit&&(!Array.isArray(d.limit.periods)||!d.limit.periods.length))d.limit=null;
   d.inbox=Array.isArray(d.inbox)?d.inbox:[];d.goals=Array.isArray(d.goals)?d.goals:[];d.mcat=d.mcat||{};d.mname=d.mname||{};d.apSeen=Array.isArray(d.apSeen)?d.apSeen:[];d.rcSeen=Array.isArray(d.rcSeen)?d.rcSeen:[];
-  d.ap=d.ap||{url:'',key:''};if(!d.ap.key)d.ap.key=randKey();
+  d.del=d.del&&typeof d.del==='object'?d.del:{};d.mt=d.mt&&typeof d.mt==='object'?d.mt:{};d.ap=d.ap||{url:'',key:''};if(!d.ap.key)d.ap.key=randKey();
   return d;
 }
 function rebuild(){
@@ -127,12 +127,12 @@ function idbOpen(){return new Promise(function(res){try{var r=indexedDB.open('bu
 function idbGet(k){return new Promise(function(res){try{var q=idb.transaction('kv','readonly').objectStore('kv').get(k);q.onsuccess=function(){res(q.result)};q.onerror=function(){res(undefined)}}catch(e){res(undefined)}})}
 function idbPut(k,v){return new Promise(function(res,rej){try{var t=idb.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=function(){res()};t.onerror=function(){rej(t.error)};t.onabort=function(){rej(t.error)}}catch(e){rej(e)}})}
 function lsSave(d){try{localStorage.setItem('budget-app-v2',JSON.stringify(d));return true}catch(e){toast('Не удалось сохранить!');return false}}
-function persist(){clearTimeout(saveT);saveT=setTimeout(flush,120)}
-function flush(){clearTimeout(saveT);saveT=null;if(!D)return;var data=clone(D);if(idb)idbPut('state',data).catch(function(){lsSave(data)});else lsSave(data);wsSoon()}
+function persist(){MUTN++;clearTimeout(saveT);saveT=setTimeout(flush,120)}
+function flush(){clearTimeout(saveT);saveT=null;if(!D)return;if(stamp()&&SY&&SY.ek){SY.dirty=true;sySave();sySoon()}var data=clone(D);if(idb)idbPut('state',data).catch(function(){lsSave(data)});else lsSave(data);wsSoon()}
 document.addEventListener('visibilitychange',function(){
   if(document.hidden){UI.hiddenAt=Date.now();if(saveT)flush();return}
   if(SEC.pin&&UI.hiddenAt&&Date.now()-UI.hiddenAt>LOCK_MS&&!(UI.lock&&UI.lock.mode==='unlock'))lockNow();
-  var away=UI.hiddenAt?Date.now()-UI.hiddenAt:0;UI.hiddenAt=0;if(away>2500)fabWant();tick();
+  var away=UI.hiddenAt?Date.now()-UI.hiddenAt:0;UI.hiddenAt=0;if(away>2500)fabWant();tick();if(away>2500)syncNow();
 });
 /* плавающая кнопка «Вставить чек» на 10 с после запуска и возврата в приложение (iOS не даёт вставить без касания) */
 var fabEl=null,fabT=null;
@@ -546,6 +546,8 @@ function viewWelcome(){
     '<label class="btn block mt2 filebtn">Выбрать файл .mmbak<input type="file" data-file="mm" hidden></label>'+pendingBox()+'</div>';
   h+='<div class="card"><label class="btn ghost block filebtn">Восстановить из резервной копии<input type="file" accept="application/json,.json,text/plain" data-file="backup" hidden></label>'+
     '<button class="btn ghost block mt" data-act="start-empty">Начать с нуля</button></div>';
+  h+='<div class="card"><h3>Уже пользуетесь на другом устройстве?</h3><p class="small">Там: «Настройки → Синхронизация» → «Показать код» → «Скопировать». Здесь вставьте код — данные появятся и будут обновляться на обоих устройствах.</p>'+
+    '<textarea class="in wide mt" data-k="sycode" rows="3" placeholder="BDG1:…" autocomplete="off" spellcheck="false">'+esc(draft('sycode',''))+'</textarea><button class="btn block mt" data-act="sy-join">Подключить</button></div>';
   return wrap(h);
 }
 
@@ -1374,6 +1376,117 @@ function rpCSV(){
   var blob=new Blob(['﻿'+L.join('\r\n')],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='budget-report-'+UI.rp+'-'+R.from+'_'+R.to+'.csv';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);toast('Таблица сохранена');
 }
 
+/* ================= синхронизация (версия 17) ================= */
+/* Телефон ⇄ компьютер через сервер Cloudflare пользователя (тот же, что для Apple Pay).
+   Данные шифруются на устройстве (AES-256-GCM, ключ из «кода подключения»), сервер хранит только шифр.
+   Слияние по записям: у операций, категорий, целей и «ждут категорию» — время изменения u (ставит stamp() при сохранении),
+   удалённые — в D.del (надгробия); лимит, zero, mcat, mname, адрес и ключ сервера — по времени D.mt. */
+var SY=null,SYB=false,syT=null,HS=null,MUTN=0,syTick=0;
+try{SY=JSON.parse(localStorage.getItem('budget-sync')||'null')}catch(e){}
+function sySave(){try{if(SY)localStorage.setItem('budget-sync',JSON.stringify(SY));else localStorage.removeItem('budget-sync')}catch(e){}}
+function syOn(){return !!(SY&&SY.ek&&D&&apBase()&&D.ap.key)}
+var SYM=['limit','zero','mcat','mname'];
+function recH(r){return JSON.stringify(r,function(k,v){return k==='u'?undefined:v})}
+function syColl(d){return [['t:',d.tx],['c:',d.cats],['g:',d.goals],['i:',d.inbox]]}
+function apcH(d){return JSON.stringify([d.ap.url||'',d.ap.key||''])}
+function hsBuild(d){var h={};syColl(d).forEach(function(p){p[1].forEach(function(r){h[p[0]+r.id]=recH(r)})});SYM.forEach(function(k){h['m:'+k]=JSON.stringify(d[k]||null)});h['m:apc']=apcH(d);return h}
+/* отметить изменения с прошлого сохранения: u у изменённых записей, надгробия у удалённых, mt у настроек */
+function stamp(){
+  if(!HS){HS=hsBuild(D);return false}
+  var now=Date.now(),ch=false,seen={};D.del=D.del||{};D.mt=D.mt||{};
+  syColl(D).forEach(function(p){p[1].forEach(function(r){var k=p[0]+r.id,h=recH(r);seen[k]=1;if(HS[k]!==h){r.u=now;HS[k]=h;ch=true;delete D.del[k]}})});
+  Object.keys(HS).forEach(function(k){if(k.slice(0,2)==='m:'||seen[k])return;D.del[k]=now;delete HS[k];ch=true});
+  SYM.concat(['apc']).forEach(function(k){var h=k==='apc'?apcH(D):JSON.stringify(D[k]||null);if(HS['m:'+k]!==h){D.mt[k]=now;HS['m:'+k]=h;ch=true}});
+  var old=now-400*864e5;Object.keys(D.del).forEach(function(k){if(D.del[k]<old)delete D.del[k]});
+  return ch;
+}
+function syPayload(d){return{v:1,tx:d.tx,cats:d.cats,goals:d.goals,inbox:d.inbox,del:d.del||{},mt:d.mt||{},zero:d.zero,mcat:d.mcat,mname:d.mname,limit:d.limit,apc:{url:d.ap.url||'',key:d.ap.key||''},apSeen:d.apSeen,rcSeen:d.rcSeen,lastBackup:d.lastBackup||null,importedAt:d.importedAt||null}}
+/* сравнение без учёта порядка ключей и записей */
+function stable(v){if(Array.isArray(v))return '['+v.map(stable).join(',')+']';if(v&&typeof v==='object')return '{'+Object.keys(v).sort().filter(function(k){return v[k]!==undefined}).map(function(k){return JSON.stringify(k)+':'+stable(v[k])}).join(',')+'}';return JSON.stringify(v===undefined?null:v)}
+function canon(p){var q={};Object.keys(p).forEach(function(k){q[k]=p[k]});['tx','cats','goals','inbox'].forEach(function(k){q[k]=(p[k]||[]).slice().sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0})});['apSeen','rcSeen'].forEach(function(k){q[k]=(p[k]||[]).slice().sort()});return stable(q)}
+function syMerge(L,R){
+  var M={},del={},mt={},lm=L.mt||{},rm=R.mt||{};Object.keys(L).forEach(function(k){M[k]=L[k]});
+  [L.del||{},R.del||{}].forEach(function(o){Object.keys(o).forEach(function(k){if(!del[k]||o[k]>del[k])del[k]=o[k]})});M.del=del;
+  [['t:','tx'],['c:','cats'],['g:','goals'],['i:','inbox']].forEach(function(p){
+    var m={},order=[];(L[p[1]]||[]).forEach(function(r){m[r.id]=r;order.push(r.id)});
+    (R[p[1]]||[]).forEach(function(r){var o=m[r.id];if(!o){m[r.id]=r;order.push(r.id);return}var a=o.u||0,b=r.u||0;if(b>a||(b===a&&recH(r)>recH(o)))m[r.id]=r});
+    M[p[1]]=order.map(function(id){return m[id]}).filter(function(r){var d=del[p[0]+r.id];return !d||(r.u||0)>d});
+  });
+  Object.keys(lm).concat(Object.keys(rm)).forEach(function(k){mt[k]=Math.max(lm[k]||0,rm[k]||0)});M.mt=mt;
+  var rNew=function(k){return (rm[k]||0)>(lm[k]||0)};
+  if(rNew('limit'))M.limit=R.limit;
+  ['zero','mcat','mname'].forEach(function(k){var a=L[k]||{},b=R[k]||{},o={};if(rNew(k)){Object.keys(a).forEach(function(x){o[x]=a[x]});Object.keys(b).forEach(function(x){o[x]=b[x]})}else{Object.keys(b).forEach(function(x){o[x]=b[x]});Object.keys(a).forEach(function(x){o[x]=a[x]})}M[k]=o});
+  if(rNew('apc')&&R.apc&&R.apc.url){M.ap={};Object.keys(L.ap||{}).forEach(function(x){M.ap[x]=L.ap[x]});M.ap.url=R.apc.url;M.ap.key=R.apc.key}
+  ['apSeen','rcSeen'].forEach(function(k){var s={},o=[];(L[k]||[]).concat(R[k]||[]).forEach(function(x){if(!s[x]){s[x]=1;o.push(x)}});M[k]=o.slice(-500)});
+  ['lastBackup','importedAt'].forEach(function(k){var a=L[k]||'',b=R[k]||'';M[k]=(a>b?a:b)||null});
+  return M;
+}
+/* шифрование: gzip (если есть) + AES-256-GCM */
+function u8b64(u){var s='';for(var i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
+function b64u8(s){var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
+function syKey(){return crypto.subtle.importKey('raw',b64u8(SY.ek),'AES-GCM',false,['encrypt','decrypt'])}
+async function syEnc(obj){
+  var raw=new TextEncoder().encode(JSON.stringify(obj)),z=0;
+  if(window.CompressionStream){raw=new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());z=1}
+  var iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},await syKey(),raw));
+  return JSON.stringify({a:'aes-gcm',z:z,iv:u8b64(iv),ct:u8b64(ct)});
+}
+async function syDec(blob){
+  if(!blob)return null;var o=JSON.parse(blob),pt;
+  try{pt=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64u8(o.iv)},await syKey(),b64u8(o.ct)))}catch(e){throw new Error('wrongkey')}
+  if(o.z)pt=new Uint8Array(await new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function syFetch(path,opt){opt=opt||{};opt.headers=opt.headers||{};opt.headers['X-Key']=D.ap.key;opt.cache='no-store';
+  return fetch(apBase()+path,opt).then(function(r){if(r.status===401)throw new Error('key');if(r.status===404)throw new Error('old');if(!r.ok&&r.status!==409)throw new Error('http '+r.status);return r.json().then(function(j){j._s=r.status;return j})})}
+function sySoon(ms){clearTimeout(syT);syT=setTimeout(function(){syncNow()},ms==null?3000:ms)}
+function syErrText(e){var m=e&&e.message;return m==='key'?'Сервер не принял ключ':m==='old'?'old':m==='wrongkey'?'wrongkey':!navigator.onLine?'Нет интернета':'Нет связи с сервером'}
+/* одна синхронизация: забрать версию, при изменении — скачать, объединить, отправить объединённое */
+async function syncNow(opt){
+  opt=opt||{};if(!syOn()||SYB||!navigator.onLine)return;SYB=true;var changed=false;
+  try{
+    if(saveT)flush();
+    var m0=MUTN,ver=await syFetch('/sync/ver');
+    if(ver.v===SY.v&&!SY.dirty&&!opt.force){SY.last=Date.now();SY.err=null;return}
+    var g=ver.v&&!opt.overwrite?await syFetch('/sync'):{v:ver.v||0,blob:null},rv=g.v||0,R=await syDec(g.blob);
+    for(var tries=0;tries<4;tries++){
+      var M=R?syMerge(D,R):D,P=syPayload(M);
+      if(!R||canon(P)!==canon(R)){
+        var res=await syFetch('/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base:rv,blob:await syEnc(P),force:!!opt.overwrite})});
+        if(res._s===409){g=await syFetch('/sync');rv=g.v||0;R=await syDec(g.blob);continue}
+        rv=res.v;
+      }
+      if(MUTN!==m0){SY.dirty=true;sySoon(1500);break}
+      if(M!==D){changed=canon(syPayload(D))!==canon(P);D=M;HS=hsBuild(D);rebuild();flush()}
+      SY.v=rv;SY.dirty=false;SY.last=Date.now();SY.err=null;break;
+    }
+  }catch(e){SY.err=syErrText(e)}
+  finally{SYB=false;sySave();if(changed&&!UI.editor&&!UI.catEdit)render();else if(UI.tab==='settings'&&UI.setView==='sync')render()}
+}
+/* код подключения: адрес сервера, ключ и ключ шифрования в одной строке */
+function syCode(){return 'BDG1:'+btoa(unescape(encodeURIComponent(JSON.stringify({u:apBase(),k:D.ap.key,e:SY.ek})))).replace(/=+$/,'')}
+function syParse(s){s=String(s||'').trim().replace(/\s+/g,'');var m=s.match(/BDG1:([A-Za-z0-9+/]+)/);if(!m)return null;try{var o=JSON.parse(decodeURIComponent(escape(atob(m[1]+'==='.slice((m[1].length+3)%4)))));return o&&o.u&&o.k&&o.e&&/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(o.u)?o:null}catch(e){return null}}
+function syStatus(){if(!SY||!SY.ek)return 'Выключена — телефон и компьютер не связаны';if(SY.err)return '<span class="neg">'+(SY.err==='old'?'Нужно обновить сервер':SY.err==='wrongkey'?'Другой код шифрования':esc(SY.err))+'</span>';return '<span class="pos">Включена</span>'+(SY.last?' · '+(localDay(SY.last)===today()?'сегодня':shortDate(localDay(SY.last)))+' в '+hm(SY.last):'')}
+function viewSync(){
+  var h=subTop('Синхронизация'),on=SY&&SY.ek;
+  h+='<div class="card"><p class="small" style="margin-top:0">Одни и те же данные на телефоне и компьютере. Изменения с обоих устройств объединяются: добавленное на одном появляется на другом, удалённое — удаляется. Если одну операцию изменили на двух устройствах, остаётся последняя правка.</p>'+
+    '<p class="small">Данные хранятся на вашем сервере Cloudflare (том же, что для Apple Pay) <b>в зашифрованном виде</b>: ключ шифрования есть только на ваших устройствах, сервер и Cloudflare прочитать данные не могут. Пароль приложения у каждого устройства свой.</p></div>';
+  if(on){
+    if(SY.err==='old')h+='<div class="card warn"><div class="wt">Сервер нужно обновить</div><p class="small">На сервере старая версия кода — в ней нет синхронизации. Один раз: «Скопировать код сервера» → dash.cloudflare.com → Workers → ваш сервер → «Edit code» → выделить всё и вставить → «Deploy».</p><button class="btn sm mt" data-act="ap-code">Скопировать код сервера</button></div>';
+    if(SY.err==='wrongkey')h+='<div class="card warn"><div class="wt">На сервере данные с другим кодом</div><p class="small">Их зашифровали другим кодом подключения. Подключите это устройство кодом с того устройства, где синхронизация включена первой, или начните заново — тогда данные на сервере заменятся данными этого устройства.</p><button class="btn sm mt" data-act="sy-over">'+(UI.syOverArm?'Точно заменить?':'Начать заново с этого устройства')+'</button></div>';
+    h+='<div class="card">'+kv('Состояние',syStatus())+kv('Версия на сервере',String(SY.v||0))+'<button class="btn block mt2" data-act="sy-now"'+(SYB?' disabled':'')+'>'+(SYB?'Синхронизирую…':'Синхронизировать сейчас')+'</button></div>';
+    h+='<div class="card"><h3>Подключить другое устройство</h3><p class="small">Откройте приложение на другом устройстве → «Настройки» → «Синхронизация» → «Подключить по коду» и вставьте этот код. Удобно переслать себе в «Избранное» Telegram и потом удалить сообщение.</p>'+
+      (UI.syShow?'<div class="codebox mt">'+esc(syCode())+'</div><button class="btn block mt" data-act="sy-copy">Скопировать код</button>':'<button class="btn ghost block mt" data-act="sy-show">Показать код</button>')+
+      '<p class="small">Код — это ключ к вашим данным. Никому его не показывайте.</p></div>';
+    h+='<button class="btn ghost block danger" data-act="sy-off">'+(UI.syOffArm?'Точно выключить? Нажмите ещё раз':'Выключить на этом устройстве')+'</button><p class="small" style="margin:6px 4px">Данные на этом устройстве останутся, просто перестанут обмениваться.</p>';
+    return wrap(h);
+  }
+  h+='<div class="card"><h3>Первое устройство</h3>'+(apBase()?'<p class="small">Включите здесь, если это устройство — главное (обычно телефон с подключённым Apple Pay). Его данные станут основой.</p><button class="btn block mt" data-act="sy-start">Включить синхронизацию</button>':'<p class="small">Нужен ваш сервер Cloudflare — тот же, что для Apple Pay. Сначала подключите его: «Настройки → Apple Pay и чеки».</p><button class="btn ghost block mt" data-act="open-ap">Открыть «Apple Pay и чеки»</button>')+'</div>';
+  h+='<div class="card"><h3>Подключить по коду</h3><p class="small">Если синхронизация уже включена на другом устройстве: там «Показать код» → «Скопировать», здесь вставьте. Данные этого устройства объединятся с данными того.</p>'+
+    '<textarea class="in wide mt" data-k="sycode" rows="3" placeholder="BDG1:…" autocomplete="off" spellcheck="false">'+esc(draft('sycode',''))+'</textarea><button class="btn block mt" data-act="sy-join">Подключить</button></div>';
+  return wrap(h);
+}
+
 /* ================= settings ================= */
 function navRow(act,title,sub){return '<button class="card navrow" data-act="'+act+'"><span><b>'+title+'</b><span class="small">'+sub+'</span></span>'+I.r+'</button>'}
 function subTop(title){return '<div class="topbar" style="justify-content:flex-start"><button class="icon solid" data-act="set-back" aria-label="Назад">'+I.back+'</button><h1 style="margin-top:4px;font-size:26px">'+title+'</h1></div>'}
@@ -1485,6 +1598,7 @@ function viewSettings(){
   if(UI.setView==='imp')return viewImp();
   if(UI.setView==='bak')return viewBak();
   if(UI.setView==='ap')return viewAp();
+  if(UI.setView==='sync')return viewSync();
   if(UI.setView==='pin')return viewPinSet();
   var h='<h1>Настройки</h1><p class="sub">&nbsp;</p><div class="navgrid">';
   if(UI.upd){var rel=(UI.upd.releases||[]).filter(function(r){return vcmp(r.v,APP_VERSION)>0});
@@ -1499,6 +1613,7 @@ function viewSettings(){
   h+=navRow('open-cats','Категории','В лимите '+inL+' из '+ex.length+' категорий расходов');
   h+=navRow('open-res','Запас и цели',fmt(RS.total)+' сум'+(RS.inv>0?' · в инвестициях '+fmt(RS.inv):'')+(D.goals.length?' · целей: '+D.goals.length:''));
   h+=navRow('open-ap','Apple Pay и чеки',apStatus());
+  h+=navRow('open-sync','Синхронизация',syStatus());
   h+=navRow('open-widget','Виджет',!apBase()?'Нужен подключённый Apple Pay':D.ap.ws?'Сводка обновлена '+hm(D.ap.ws):'Кольцо лимита и категории');
   h+=navRow('open-pin','Пароль',SEC.pin?'<span class="pos">Включён</span>'+(SEC.fid?' · '+BIO:''):'Выключен');
   if(!isStandalone()){if(UI.pwa)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">Приложение откроется в своём окне, с иконкой в меню «Пуск» и на панели задач. Работает без интернета.</p><button class="btn mt" data-act="pwa-install">Установить</button></div>';
@@ -1685,7 +1800,7 @@ function render(){
     if(UI.tab==='ops'&&UI.search===null&&!DESK)html+='<button class="fab" data-act="add" aria-label="Добавить операцию">+</button>';
     html+=tabbar();
   }
-  app.setAttribute('data-view',UI.tab+((UI.tab==='settings'&&UI.setView)||(UI.tab==='stats'&&(UI.sCat||UI.sShop))||UI.report?'-sub':''));
+  app.setAttribute('data-view',UI.loaded&&D&&!D.cats.length?'welcome':UI.tab+((UI.tab==='settings'&&UI.setView)||(UI.tab==='stats'&&(UI.sCat||UI.sShop))||UI.report?'-sub':''));
   app.innerHTML=html;renderOv();renderLock();if(UI.fabWant)fabTry();
   if(k){var el=app.querySelector('[data-k="'+k+'"]');if(el){try{el.focus({preventScroll:true});var n=el.value.length;el.setSelectionRange(n,n)}catch(e){}}}
 }
@@ -1749,7 +1864,7 @@ function viewStatsAdmin(){
     '<button class="btn ghost block mt2" data-act="stats-reload">Обновить</button>';
   return wrap(h);
 }
-function tick(){checkUpdate();apSync();statsPing();wsSoon();if(UI.lastDay&&today()!==UI.lastDay){if(D&&reconcile()){}if(!UI.editor)render()}}
+function tick(){checkUpdate();apSync();statsPing();wsSoon();if(++syTick%2===0)syncNow();if(UI.lastDay&&today()!==UI.lastDay){if(D&&reconcile()){}if(!UI.editor)render()}}
 
 /* ================= actions ================= */
 var A={
@@ -1857,6 +1972,15 @@ var A={
   },
   'set-back':function(){UI.setView=null;window.scrollTo(0,0)},
   'open-ap':function(){UI.setView='ap';window.scrollTo(0,0)},
+  'open-sync':function(){UI.setView='sync';UI.syShow=false;UI.syOffArm=false;window.scrollTo(0,0);syncNow()},
+  'sy-start':function(){var a=new Uint8Array(32);crypto.getRandomValues(a);SY={ek:u8b64(a),v:0,dirty:true};sySave();syncNow({force:true});toast('Синхронизация включена')},
+  'sy-join':function(){var o=syParse(UI.d.sycode);if(!o){toast('Это не код подключения');return}
+    D.ap.url=o.u;D.ap.key=o.k;D.ap.err=null;SY={ek:o.e,v:0,dirty:true};sySave();delete UI.d.sycode;persist();flush();syncNow({force:true});apSync(true);toast('Подключаю…')},
+  'sy-now':function(){syncNow({force:true});setTimeout(render,50)},
+  'sy-show':function(){UI.syShow=true},
+  'sy-copy':function(){var c=syCode();(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(c):Promise.reject()).then(function(){toast('Код скопирован')},function(){toast('Выделите код и скопируйте вручную')});return 'ov'},
+  'sy-off':function(){if(!UI.syOffArm){UI.syOffArm=true;return}UI.syOffArm=false;SY=null;sySave();toast('Синхронизация выключена на этом устройстве')},
+  'sy-over':function(){if(!UI.syOverArm){UI.syOverArm=true;return}UI.syOverArm=false;syncNow({overwrite:true,force:true});toast('Заменяю данные на сервере')},
   'open-pin':function(){UI.setView='pin';window.scrollTo(0,0)},
   'ver-tap':function(){var n=Date.now();UI.vt=(UI.vt||[]).filter(function(t){return n-t<3000});UI.vt.push(n);if(UI.vt.length>=5){UI.vt=[];statsLoad(true)}return 'ov'},
   'stats-reload':function(){statsLoad(false)},
@@ -1953,7 +2077,7 @@ var A={
   'export':function(){exportBackup()},
   'do-update':function(){if(UI.updating)return;UI.updating=true;doUpdate()},
   reset:function(){
-    function wipe(){D=normalize(emptyData());UI.resetArm=false;UI.tab='ops';UI.setView=null;rebuild();persist();toast('Все данные удалены')}
+    function wipe(){if(SY){SY=null;sySave()}HS=null;D=normalize(emptyData());UI.resetArm=false;UI.tab='ops';UI.setView=null;rebuild();persist();toast('Все данные удалены')}
     if(SEC.pin){confirmPin('Подтверди удаление всех данных',wipe);return}
     if(UI.resetArm){wipe();return}UI.resetArm=true;setTimeout(function(){if(UI.resetArm){UI.resetArm=false;render()}},5000)}
 };
@@ -2036,7 +2160,7 @@ async function init(){
   var d=idb?await idbGet('state'):null;
   if(!d){try{d=JSON.parse(localStorage.getItem('budget-app-v2')||'null')}catch(e){}}
   var fresh=!d;
-  D=normalize(d);
+  D=normalize(d);HS=hsBuild(D);
   if(fresh){try{var old=JSON.parse(localStorage.getItem('budget-tracker-v1')||'null');if(old&&old.settings&&Array.isArray(old.settings.periods)&&old.settings.periods.length){D.limit=old.settings;persist()}}catch(e){}}
   var sc=idb?await idbGet('sec'):null;if(!sc){try{sc=JSON.parse(localStorage.getItem('budget-sec')||'null')}catch(e){}}SEC=sc||{};
   if(SEC.pin)UI.lock={mode:'unlock',buf:''};
@@ -2044,8 +2168,8 @@ async function init(){
   if(SEC.pin&&SEC.fid)setTimeout(function(){fidUnlock(true)},350);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(function(){});
-  setInterval(tick,30000);checkUpdate();apSync(true);statsPing();
+  setInterval(tick,30000);checkUpdate();apSync(true);statsPing();syncNow();
 }
-window.__budget={get D(){return D},UI:UI,render:render,parseReceipt:parseReceipt,dailyNote:dailyNote,weeklyNote:weeklyNote,widgetSummary:widgetSummary};
+window.__budget={get D(){return D},sync:function(o){return syncNow(o)},save:function(){rebuild();persist();flush()},UI:UI,render:render,parseReceipt:parseReceipt,dailyNote:dailyNote,weeklyNote:weeklyNote,widgetSummary:widgetSummary};
 init();
 })();
