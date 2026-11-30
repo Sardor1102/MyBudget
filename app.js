@@ -1,8 +1,12 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='15'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='16'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
+/* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
+var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+function deskCheck(){var d=!!(window.matchMedia&&matchMedia('(min-width:1024px)').matches);if(d===DESK)return;DESK=d;document.documentElement.classList.toggle('desk',d);if(typeof UI!=='undefined'&&UI.loaded)render()}
+function DEV(){return DESK||!TOUCH?'этом устройстве':'этом телефоне'}
 function vcmp(a,b){a=String(a).split('.');b=String(b).split('.');for(var i=0;i<Math.max(a.length,b.length);i++){var x=+(a[i]||0),y=+(b[i]||0);if(x!==y)return x-y}return a.length-b.length}
 var app=document.getElementById('app'),ov=document.getElementById('ov'),tipEl=document.getElementById('tip'),toastEl=document.getElementById('toast');
 
@@ -131,7 +135,7 @@ document.addEventListener('visibilitychange',function(){
 });
 /* плавающая кнопка «Вставить чек» на 10 с после запуска и возврата в приложение (iOS не даёт вставить без касания) */
 var fabEl=null,fabT=null;
-function fabWant(){if(!navigator.clipboard||!navigator.clipboard.readText)return;UI.fabWant=true;fabTry()}
+function fabWant(){if(!TOUCH||!navigator.clipboard||!navigator.clipboard.readText)return;UI.fabWant=true;fabTry()}
 function fabTry(){if(!UI.fabWant||!UI.loaded||UI.lock||!D||!D.cats.length)return;UI.fabWant=false;
   if(!fabEl){fabEl=document.createElement('button');fabEl.className='pastefab';fabEl.setAttribute('data-act','paste-rc');fabEl.innerHTML=svgI('receipt')+'<span>Вставить чек</span>';document.body.appendChild(fabEl)}
   fabEl.classList.add('show');clearTimeout(fabT);fabT=setTimeout(fabHide,10000)}
@@ -233,6 +237,7 @@ function apSync(force){
 }
 
 /* ================= password & Face ID ================= */
+var BIO=/Windows/.test(navigator.userAgent)?'Windows Hello':/Macintosh/.test(navigator.userAgent)&&!('ontouchend' in document)?'Touch ID':'Face ID';
 /* stored apart from D (key 'sec'): not in backups, survives «Удалить все данные» */
 var SEC={},LOCK_MS=4*60*1000;
 function b64(buf){var u=new Uint8Array(buf),s='';for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)}
@@ -292,8 +297,8 @@ async function fidEnable(){
   try{
     var c=await navigator.credentials.create({publicKey:{challenge:rnd(32),rp:{name:'Мой бюджет'},user:{id:rnd(16),name:'Мой бюджет',displayName:'Мой бюджет'},
       pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'preferred'},timeout:60000,attestation:'none'}});
-    SEC.fid=b64(c.rawId);secSave();toast('Face ID включён');
-  }catch(e){toast('Face ID не включён'+(e&&e.name==='NotAllowedError'?': отменено':''))}
+    SEC.fid=b64(c.rawId);secSave();toast(BIO+' включён');
+  }catch(e){toast(BIO+' не включён'+(e&&e.name==='NotAllowedError'?': отменено':''))}
   render();
 }
 async function fidUnlock(auto){
@@ -303,7 +308,7 @@ async function fidUnlock(auto){
     var a=await navigator.credentials.get({publicKey:{challenge:rnd(32),allowCredentials:[{type:'public-key',id:unb64(SEC.fid),transports:['internal','hybrid']}],userVerification:'required',timeout:60000}});
     if(!(new Uint8Array(a.response.authenticatorData)[32]&4))throw new Error('uv');
     if(UI.lock===L){SEC.fails=0;SEC.until=0;secSave();UI.lock=null}
-  }catch(e){if(!auto&&UI.lock===L)L.err='Face ID не сработал — введи пароль'}
+  }catch(e){if(!auto&&UI.lock===L)L.err=BIO+' не сработал — введи пароль'}
   L.fidBusy=false;render();
 }
 function viewLock(){
@@ -323,7 +328,7 @@ function viewLock(){
   h+='</div><div class="lerr">'+(w&&(L.mode==='unlock'||L.mode==='confirm')?'Слишком много попыток. Подожди '+w+' с':esc(L.err||''))+'</div><div class="pinpad">';
   function k(v,l,c){return '<button class="'+(c||'')+'" data-act="pin-key" data-val="'+v+'">'+(l||v)+'</button>'}
   for(var d=1;d<=9;d++)h+=k(String(d));
-  h+=(L.mode==='unlock'&&SEC.fid?'<button class="fn" data-act="fid-go" aria-label="Face ID">'+I.face+'</button>':'<span></span>')+k('0')+k('del',I.del,'fn');
+  h+=(L.mode==='unlock'&&SEC.fid?'<button class="fn" data-act="fid-go" aria-label="'+BIO+'">'+I.face+'</button>':'<span></span>')+k('0')+k('del',I.del,'fn');
   h+='</div>';
   if(L.mode==='unlock'&&(SEC.fails||0)>=5)h+='<button class="link" data-act="pin-forgot">Забыли пароль?</button>';
   if(L.mode!=='unlock'&&!L.forced)h+='<button class="link" data-act="pin-cancel">Отмена</button>';
@@ -512,6 +517,9 @@ function sb(txt,c){return '<b class="'+(c||'')+(String(txt).length>9?' long':'')
 function kv(label,value,c,extra){return '<div class="kv'+(extra?' '+extra:'')+'"><span>'+label+'</span><b class="'+(c||'')+'">'+value+'</b></div>'}
 function tabbar(){
   function b(t,icon,label){return '<button data-act="tab" data-val="'+t+'" class="'+(UI.tab===t?'on':'')+'">'+icon+label+'</button>'}
+  if(DESK)return '<nav class="tabbar"><div class="brand"><img src="icon-192.png" alt="">Мой бюджет</div><button class="sidebtn" data-act="add" title="Новая операция (N)">+ Новая операция</button><button class="sidebtn ghost" data-act="paste-rc" title="Вставить чек из буфера (Ctrl+V)">'+svgI('receipt')+'<span>Вставить чек</span></button><div class="sidesep"></div>'+
+    b('ops',I.ops,'Операции'+(D&&D.inbox&&D.inbox.length?'<i class="dot"></i>':''))+b('stats',I.stats,'График')+b('limit',I.limit,'Лимит')+b('settings',I.set,'Настройки'+(UI.upd?'<i class="dot"></i>':''))+
+    '<div class="sidehelp">N — новая операция<br>/ — поиск<br>← → — месяц<br>Ctrl+V — вставить чек<br>Esc — закрыть</div></nav>';
   return '<nav class="tabbar">'+b('ops',I.ops,'Операции'+(D&&D.inbox&&D.inbox.length?'<i class="dot"></i>':''))+b('stats',I.stats,'График')+b('limit',I.limit,'Лимит')+b('settings',I.set,'Настройки'+(UI.upd?'<i class="dot"></i>':''))+'</nav>';
 }
 function txRow(t,opts){
@@ -531,7 +539,7 @@ function dayGroup(date,list){
 
 /* ================= welcome ================= */
 function viewWelcome(){
-  var h='<h1>Мой бюджет</h1><p class="sub">Доходы, расходы и дневной лимит — в одном приложении. Данные хранятся только на этом телефоне.</p>';
+  var h='<h1>Мой бюджет</h1><p class="sub">Доходы, расходы и дневной лимит — в одном приложении. Данные хранятся только на '+DEV()+'.</p>';
   h+='<div class="card"><h3>Перенести из «Умного счёта»</h3><p class="small">В «Умном счёте» сделай резервную копию и сохрани файл (.mmbak) в «Файлы». Потом выбери его здесь — перенесутся все операции и категории.</p>'+
     '<label class="btn block mt2 filebtn">Выбрать файл .mmbak<input type="file" data-file="mm" hidden></label>'+pendingBox()+'</div>';
   h+='<div class="card"><label class="btn ghost block filebtn">Восстановить из резервной копии<input type="file" accept="application/json,.json,text/plain" data-file="backup" hidden></label>'+
@@ -550,11 +558,26 @@ function viewOps(){
   list.forEach(function(t){if(isInc(t))inc+=t.amount;else if(isExp(t))exp+=t.amount});
   h+='<div class="navp"><button class="icon" data-act="month" data-val="-1" aria-label="Назад">'+I.l+'</button><div class="ttl"><b>'+mTitle(UI.month)+'</b></div><button class="icon" data-act="month" data-val="1" aria-label="Вперёд">'+I.r+'</button></div>';
   h+='<div class="sumrow"><div><span>Доход</span><b class="pos">'+fmt(inc)+'</b></div><div><span>Расход</span><b>'+fmt(exp)+'</b></div><div><span>Итого</span><b class="'+cls(inc-exp)+'">'+fmtS(inc-exp)+'</b></div></div>';
-  if(UI.ov==='cal')return wrap(h+viewCal(r));
+  if(UI.ov==='cal')return opsWrap(h+viewCal(r),r);
   var dates=Object.keys(C.byDate).filter(function(d){return d>=r.from&&d<=r.to}).sort().reverse();
   if(!dates.length)h+='<div class="empty">В этом месяце операций нет</div>';
   dates.forEach(function(d){h+=dayGroup(d,C.byDate[d])});
-  return wrap(h);
+  return opsWrap(h,r);
+}
+function opsWrap(h,r){
+  if(!DESK)return wrap(h);
+  return wrap('<div class="dcols"><div class="dmain">'+h+'</div><aside class="dside">'+opsSide(r)+'</aside></div>');
+}
+/* правая колонка «Операций» на компьютере: лимит сегодня и категории месяца */
+function opsSide(r){
+  var h='',t=today(),row=limitRowFor(t);
+  if(row){var left=row.lim+row.carry-(row.spent||0);
+    h+='<div class="card" data-act="tab" data-val="limit" style="cursor:pointer"><div class="label">'+(left<0?'Перерасход сегодня':'Можно потратить сегодня')+'</div><div class="big '+(left<0?'neg':'')+'" style="font-size:34px">'+fmt(left)+'<small>сум</small></div>'+
+      kv('Лимит дня',fmt(row.lim))+kv(row.carry<0?'Недостаток':'Остатки',fmtS(row.carry),cls(row.carry))+kv('Потрачено сегодня',fmt(row.spent||0))+'</div>'}
+  var m=byTop(txIn(r.from,r.to,'exp')),ids=Object.keys(m).sort(function(a,b){return m[b]-m[a]}),tot=ids.reduce(function(a,k){return a+m[k]},0);
+  if(ids.length)h+='<div class="card"><h3>Расходы · '+esc(mTitle(UI.month).toLowerCase())+'</h3><div class="mt">'+ids.slice(0,10).map(function(id){var c=C.cat[id];
+    return '<div class="trow" data-act="ops-scat" data-val="'+id+'" style="cursor:pointer"><div class="tn"><b>'+esc(c?splitName(c.name).label:'Без категории')+'</b><div class="hbar"><i style="width:'+(m[id]/m[ids[0]]*100).toFixed(1)+'%;background:'+colorOf(id)+'"></i></div></div><div class="tv">'+fmt(m[id])+'<span class="muted">'+Math.round(m[id]/tot*100)+'%</span></div></div>'}).join('')+'</div></div>';
+  return h;
 }
 function viewInbox(){
   var l=D.inbox.slice().sort(function(a,b){return b.t-a.t});
@@ -664,7 +687,7 @@ function viewLimit(){
   if(!D.limit)return wrap('<h1>Лимит</h1><p class="sub">Задай сумму на период — приложение посчитает лимит на каждый день. Траты берутся из операций.</p>'+viewLimitSetup());
   var all=compute();
   var h='<div class="topbar"><h1>Лимит</h1></div><div class="seg">'+seg('lv','today','Сегодня',UI.lv)+seg('lv','history','История',UI.lv)+'</div><div class="mt2"></div>';
-  return wrap(h+(UI.lv==='today'?viewLimitToday(all):viewLimitHistory(all)));
+  return wrap(h+(UI.lv==='today'?'<div class="cols">'+viewLimitToday(all)+'</div>':viewLimitHistory(all)));
 }
 function viewLimitSetup(){
   var mode=draft('ob-mode','month'),sign=draft('ob-sign','+'),t=today();
@@ -677,7 +700,7 @@ function viewLimitSetup(){
 }
 function backupNag(){
   if(!D.tx.length)return '';var lb=D.lastBackup;if(lb&&diff(lb,today())<14)return '';
-  return '<div class="card warn"><div class="wt">'+(lb?'Копия не сохранялась '+diff(lb,today())+' '+plural(diff(lb,today()),'день','дня','дней'):'Резервная копия ещё не сохранялась')+'</div><p class="small">Данные хранятся только на телефоне. Сохрани копию в «Файлы» — это 10 секунд.</p><button class="btn sm mt" data-act="export">Сохранить копию</button></div>';
+  return '<div class="card warn"><div class="wt">'+(lb?'Копия не сохранялась '+diff(lb,today())+' '+plural(diff(lb,today()),'день','дня','дней'):'Резервная копия ещё не сохранялась')+'</div><p class="small">Данные хранятся только на '+(TOUCH?'телефоне. Сохрани копию в «Файлы»':'этом компьютере. Сохрани копию в файл')+' — это 10 секунд.</p><button class="btn sm mt" data-act="export">Сохранить копию</button></div>';
 }
 function viewLimitToday(all){
   var t=today(),loc=locate(all,t);
@@ -798,7 +821,7 @@ function viewStats(){
   var list=txIn(rg.from,rg.to,type),total=list.reduce(function(a,x){return a+x.amount},0),prevT=sumIn(rg.prev.from,rg.prev.to,type);
   /* 1. total + donut + legend */
   var dl='';if(prevT>0){var pc=Math.round((total-prevT)/prevT*100);var bad=type==='exp'?pc>0:pc<0;dl='<span class="delta '+(pc===0?'muted':bad?'neg':'pos')+'">'+(pc>0?'▲ +':pc<0?'▼ ':'')+pc+'% к '+rg.prevName+'</span>'}
-  h+='<div class="card"><div class="label">'+(type==='exp'?'Расходы':'Доходы')+' · '+rg.title.toLowerCase()+'</div><div class="headline"><b>'+fmt(total)+'</b>'+dl+'</div>';
+  h+='<div class="card headcard"><div class="label">'+(type==='exp'?'Расходы':'Доходы')+' · '+rg.title.toLowerCase()+'</div><div class="headline"><b>'+fmt(total)+'</b>'+dl+'</div>';
   if(!list.length)h+='<div class="empty" style="padding:24px 0 8px">Нет операций за этот период</div>';
   else{
     var m=byTop(list),cn={};list.forEach(function(x){var k=topId(x.cat);cn[k]=(cn[k]||0)+1});var ent=Object.keys(m).map(function(k){return{id:k,v:m[k]}}).sort(function(a,b){return b.v-a.v});
@@ -808,9 +831,9 @@ function viewStats(){
     h+='<div class="mt">'+ent.map(function(e){var c=C.cat[e.id],s=c?splitName(c.name):{label:'Без категории'};var p=e.v/total*100;
       return '<div class="lrow" data-act="scat" data-val="'+e.id+'"><span class="dot" style="background:'+colorOf(e.id)+'"></span><span class="ln">'+esc(s.label)+'<small>'+cn[e.id]+' '+plural(cn[e.id],type==='exp'?'покупка':'поступление',type==='exp'?'покупки':'поступления',type==='exp'?'покупок':'поступлений')+' · ср. '+fmtK(e.v/cn[e.id])+'</small></span><span class="lp">'+(p<1?'<1':Math.round(p))+'%</span><span class="lv">'+fmt(e.v)+'</span></div>'}).join('')+'</div>';
   }
-  h+='</div>';
+  h+='</div><div class="cols">';
   var M=UI.sp==='month',Y=UI.sp==='year',Wk=UI.sp==='week',cur=rg.from<=t&&t<=rg.to;
-  if(type==='inc'){if(!Wk){h+=cardIncExp(rg);h+=cardFlow(rg)}return wrap(h)}
+  if(type==='inc'){if(!Wk){h+=cardIncExp(rg);h+=cardFlow(rg)}return wrap(h+'</div>')}
   if(Y)h+=cardYearReview(rg);
   if(M)h+=cardPace(rg)+cardDeviation(rg);
   if(!Wk)h+=cardIncExp(rg)+cardRule(rg)+cardFlow(rg);
@@ -827,7 +850,7 @@ function viewStats(){
   if(list.length)h+=cardBig(list);
   if(M&&cur)h+=cardRecords();
   if(!Wk)h+=cardReserve();
-  return wrap(h);
+  return wrap(h+'</div>');
 }
 function cardPace(rg){
   var t=today(),mk=rg.mk,r=mRange(mk);if(r.from>t)return '';
@@ -1213,7 +1236,7 @@ function viewPinSet(){
   h+='<div class="card"><div class="row" style="border:0;padding-top:0"><span>Пароль</span><b class="pos">Включён</b></div>'+
     '<button class="btn ghost block mt" data-act="pin-change">Изменить пароль</button>'+
     '<button class="btn ghost block mt" data-act="rec-change">Изменить пароль восстановления</button></div>';
-  if(fidAvail())h+='<div class="card"><div class="row" style="border:0;padding:0"><span>Вход по Face ID<br><small>Пароль из 4 цифр останется запасным</small></span><button class="sw'+(SEC.fid?' on':'')+'" data-act="fid-toggle" aria-label="Face ID"></button></div></div>';
+  if(fidAvail())h+='<div class="card"><div class="row" style="border:0;padding:0"><span>Вход по '+BIO+'<br><small>Пароль из 4 цифр останется запасным</small></span><button class="sw'+(SEC.fid?' on':'')+'" data-act="fid-toggle" aria-label="'+BIO+'"></button></div></div>';
   h+='<button class="btn ghost block danger" data-act="pin-off">Выключить пароль</button>';
   return wrap(h);
 }
@@ -1222,7 +1245,7 @@ function viewImp(){var h=subTop('Импорт');
   return wrap(h);
 }
 function viewBak(){var h=subTop('Резервная копия');
-  h+='<div class="card"><p class="small">Данные хранятся только на этом телефоне. Если удалить иконку приложения, они пропадут — сохраняй копию в «Файлы» или iCloud Drive.</p><p class="small">'+(D.lastBackup?'Последняя копия: '+longDate(D.lastBackup):'Копию ещё не сохраняли.')+'</p>'+
+  h+='<div class="card"><p class="small">'+(TOUCH?'Данные хранятся только на этом телефоне. Если удалить иконку приложения, они пропадут — сохраняй копию в «Файлы» или iCloud Drive.':'Данные хранятся только в этом браузере на этом компьютере — отдельно от телефона. Если очистить данные сайта, они пропадут — сохраняй копию в файл. Перенести данные с телефона: сохраните копию там и восстановите её здесь.')+'</p><p class="small">'+(D.lastBackup?'Последняя копия: '+longDate(D.lastBackup):'Копию ещё не сохраняли.')+'</p>'+
     '<button class="btn block mt" data-act="export">Сохранить копию</button><label class="btn ghost block mt filebtn">Восстановить из файла<input type="file" accept="application/json,.json,text/plain" data-file="backup" hidden></label>'+(UI.pendingKind==='backup'?pendingBox():'')+'</div>';
   return wrap(h);
 }
@@ -1242,7 +1265,7 @@ function viewSettings(){
   if(UI.setView==='bak')return viewBak();
   if(UI.setView==='ap')return viewAp();
   if(UI.setView==='pin')return viewPinSet();
-  var h='<h1>Настройки</h1><p class="sub">&nbsp;</p>';
+  var h='<h1>Настройки</h1><p class="sub">&nbsp;</p><div class="navgrid">';
   if(UI.upd){var rel=(UI.upd.releases||[]).filter(function(r){return vcmp(r.v,APP_VERSION)>0});
     h+='<div class="card upd"><h3>Доступно обновление · версия '+UI.upd.version+'</h3><p class="small">Сейчас установлена версия '+APP_VERSION+'.</p>'+
       rel.map(function(r){return '<div class="label mt">Версия '+r.v+(r.date?' · '+shortDate(r.date):'')+'</div><ul class="notes">'+(r.notes||[]).map(function(n){return '<li>'+esc(n)+'</li>'}).join('')+'</ul>'}).join('')+
@@ -1256,11 +1279,13 @@ function viewSettings(){
   h+=navRow('open-res','Запас и цели',fmt(RS.total)+' сум'+(RS.inv>0?' · в инвестициях '+fmt(RS.inv):'')+(D.goals.length?' · целей: '+D.goals.length:''));
   h+=navRow('open-ap','Apple Pay и чеки',apStatus());
   h+=navRow('open-widget','Виджет',!apBase()?'Нужен подключённый Apple Pay':D.ap.ws?'Сводка обновлена '+hm(D.ap.ws):'Кольцо лимита и категории');
-  h+=navRow('open-pin','Пароль',SEC.pin?'<span class="pos">Включён</span>'+(SEC.fid?' · Face ID':''):'Выключен');
-  if(!isStandalone())h+='<div class="card"><h3>Установка на iPhone</h3><p class="small">Открой страницу в Safari → «Поделиться» → «На экран „Домой“». Дальше запускай с иконки — работает без интернета.</p></div>';
+  h+=navRow('open-pin','Пароль',SEC.pin?'<span class="pos">Включён</span>'+(SEC.fid?' · '+BIO:''):'Выключен');
+  if(!isStandalone()){if(UI.pwa)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">Приложение откроется в своём окне, с иконкой в меню «Пуск» и на панели задач. Работает без интернета.</p><button class="btn mt" data-act="pwa-install">Установить</button></div>';
+    else if(!TOUCH)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">В Chrome: значок установки справа в адресной строке или меню ⋮ → «Трансляция, сохранение и отправка» → «Установить страницу как приложение». Работает без интернета.</p></div>';
+    else h+='<div class="card"><h3>Установка на iPhone</h3><p class="small">Открой страницу в Safari → «Поделиться» → «На экран „Домой“». Дальше запускай с иконки — работает без интернета.</p></div>'}
   h+=navRow('open-imp','Импорт из «Умного счёта»',D.importedAt?'Последний импорт: '+shortDate(D.importedAt):'Перенести операции из файла .mmbak');
   h+=navRow('open-bak','Резервная копия',D.lastBackup?'Последняя копия: '+shortDate(D.lastBackup):'<span class="neg">Копию ещё не сохраняли</span>');
-  h+='<button class="btn ghost block danger" data-act="reset">'+(UI.resetArm?'Точно удалить всё? Нажми ещё раз':'Удалить все данные')+'</button>';
+  h+='</div><button class="btn ghost block danger" data-act="reset">'+(UI.resetArm?'Точно удалить всё? Нажми ещё раз':'Удалить все данные')+'</button>';
   h+='<p class="small vline" data-act="ver-tap">Версия '+APP_VERSION+'</p><p class="small vline" style="margin-top:2px">Приложение анонимно считает число установок — без ваших данных.</p>';
   return wrap(h);
 }
@@ -1418,7 +1443,7 @@ function exportBackup(){
   var t=today(),txt=JSON.stringify({app:'budget',v:2,exported:new Date().toISOString(),data:D}),name='budget-'+t+'.json';
   var mark=function(){D.lastBackup=t;persist();render()};
   var file=null;try{file=new File([txt],name,{type:'application/json'})}catch(e){}
-  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'Мой бюджет — копия'}).then(function(){mark();toast('Копия сохранена')},function(e){if(e&&e.name!=='AbortError')dl()})}
+  if(file&&TOUCH&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'Мой бюджет — копия'}).then(function(){mark();toast('Копия сохранена')},function(e){if(e&&e.name!=='AbortError')dl()})}
   else dl();
   function dl(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);mark()}
 }
@@ -1436,9 +1461,10 @@ function render(){
   else if(!D.cats.length)html=viewWelcome();
   else{
     html=UI.report?viewReport():UI.tab==='ops'?viewOps():UI.tab==='stats'?viewStats():UI.tab==='limit'?viewLimit():viewSettings();
-    if(UI.tab==='ops'&&UI.search===null)html+='<button class="fab" data-act="add" aria-label="Добавить операцию">+</button>';
+    if(UI.tab==='ops'&&UI.search===null&&!DESK)html+='<button class="fab" data-act="add" aria-label="Добавить операцию">+</button>';
     html+=tabbar();
   }
+  app.setAttribute('data-view',UI.tab+((UI.tab==='settings'&&UI.setView)||(UI.tab==='stats'&&(UI.sCat||UI.sShop))||UI.report?'-sub':''));
   app.innerHTML=html;renderOv();renderLock();if(UI.fabWant)fabTry();
   if(k){var el=app.querySelector('[data-k="'+k+'"]');if(el){try{el.focus({preventScroll:true});var n=el.value.length;el.setSelectionRange(n,n)}catch(e){}}}
 }
@@ -1647,6 +1673,8 @@ var A={
   snav:function(el){var n=+el.dataset.val,a=UI.sAnchor;UI.sAnchor=UI.sp==='week'?addDays(a,7*n):UI.sp==='year'?((+a.slice(0,4)+n)+'-01-01'):(addMonths(mkOf(a),n)+'-01')},
   stype:function(el){UI.sType=el.dataset.val;UI.sCat=null;UI.sShop=null},
   scat:function(el){UI.sCat=el.dataset.val;window.scrollTo(0,0)},
+  'ops-scat':function(el){UI.tab='stats';UI.sp='month';UI.sAnchor=UI.month+'-01';UI.sType='exp';UI.sShop=null;UI.sCat=el.dataset.val;window.scrollTo(0,0)},
+  'pwa-install':function(){var p=UI.pwa;if(!p)return;p.prompt();p.userChoice.then(function(c){if(c&&c.outcome==='accepted'){UI.pwa=null;toast('Приложение установлено');render()}}).catch(function(){})},
   'scat-back':function(){UI.sCat=null},
   sshop:function(el){UI.sShop=el.dataset.val;window.scrollTo(0,0)},
   'sshop-back':function(){UI.sShop=null},
@@ -1657,7 +1685,7 @@ var A={
   'pin-change':function(){confirmPin('Введи текущий пароль',function(){UI.lock={mode:'new',step:1,buf:''}})},
   'rec-change':function(){confirmPin('Введи текущий пароль',function(){UI.lock={mode:'recset'}})},
   'pin-off':function(){confirmPin('Введи пароль, чтобы выключить',function(){SEC={};secSave();toast('Пароль выключен')})},
-  'fid-toggle':function(){if(SEC.fid){SEC.fid=null;secSave();toast('Face ID выключен');return}fidEnable()},
+  'fid-toggle':function(){if(SEC.fid){SEC.fid=null;secSave();toast(BIO+' выключен');return}fidEnable()},
   'pin-key':function(el){return pinKey(el.dataset.val)},
   'pin-cancel':function(){var L=UI.lock;if(L&&L.mode!=='unlock'&&!L.forced){UI.lock=null;['rec1','rec2','rec-in'].forEach(function(k){delete UI.d[k]})}},
   'pin-forgot':function(){UI.lock={mode:'recover'};delete UI.d['rec-in']},
@@ -1725,6 +1753,42 @@ document.addEventListener('keydown',function(e){if(e.key==='Enter'&&UI.lock){if(
 document.addEventListener('focusin',function(e){var ed=document.getElementById('ed');if(ed&&e.target.matches&&e.target.matches('[data-e="note"],[data-e="memo"]'))ed.classList.add('typing')});
 document.addEventListener('focusout',function(e){var ed=document.getElementById('ed');if(ed&&e.target.matches&&e.target.matches('[data-e="note"],[data-e="memo"]'))setTimeout(function(){var a=document.activeElement;if(!(a&&a.matches&&a.matches('[data-e="note"],[data-e="memo"]')))ed.classList.remove('typing')},50)});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.matches&&e.target.matches('[data-e]')){e.target.blur()}});
+
+/* клавиатура (компьютер): калькулятор в редакторе, пароль, горячие клавиши */
+function inField(e){var t=e.target;return t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable)}
+document.addEventListener('keydown',function(e){
+  if(e.ctrlKey&&e.key==='Enter'&&UI.editor){e.preventDefault();var a=document.activeElement;if(a&&a.blur)a.blur();if(edSave(false))render();else renderOv();return}
+  if(inField(e)||e.ctrlKey||e.metaKey||e.altKey)return;
+  var k=e.key,L=UI.lock;
+  if(L&&L.mode!=='recset'&&L.mode!=='recover'){if(/^\d$/.test(k)){e.preventDefault();pinKey(k);render()}else if(k==='Backspace'){e.preventDefault();pinKey('del');render()}return}
+  if(L)return;
+  if(UI.editor){var E=UI.editor,map={'*':'×','x':'×','/':'÷','-':'−','+':'+','=':'=','Backspace':'⌫','Delete':'C','c':'C','C':'C',',':'000'};
+    if(k==='Escape'){e.preventDefault();if(E.panel==='cat'&&E.catParent){E.catParent=null;renderOv()}else{UI.editor=null;render()}return}
+    if(k==='Enter'){e.preventDefault();if(E.panel==='calc'||!E.panel&&!E.cat){A.key({dataset:{val:'next'}});renderOv()}else if(edSave(false))render();else renderOv();return}
+    if(/^\d$/.test(k)||map[k]){if(E.panel!=='calc'){E.panel='calc'}e.preventDefault();A.key({dataset:{val:/^\d$/.test(k)?k:map[k]}});renderOv()}
+    return}
+  if(k==='Escape'){if(UI.catEdit){UI.catEdit=null;renderOv()}else if(UI.sheet){UI.sheet=null;renderOv()}else if(UI.search!==null){UI.search=null;render()}else if(UI.sShop){UI.sShop=null;render()}else if(UI.sCat){UI.sCat=null;render()}else if(UI.setView){UI.setView=null;render()}return}
+  if(UI.catEdit||UI.sheet||!UI.loaded||!D||!D.cats.length)return;
+  if(k==='n'||k==='N'||k==='т'||k==='Т'||k==='+'){e.preventDefault();A.add({dataset:{}});renderOv();return}
+  if(k==='/'||k==='.'){e.preventDefault();UI.tab='ops';UI.setView=null;A.search();render();return}
+  if((k==='ArrowLeft'||k==='ArrowRight')&&(UI.tab==='ops'||UI.tab==='stats')){var n=k==='ArrowLeft'?-1:1;if(UI.tab==='ops'){if(UI.ov==='months')UI.year+=n;else A.month({dataset:{val:n}})}else A.snav({dataset:{val:n}});render()}
+});
+/* Ctrl+V вне полей ввода — вставить чек */
+document.addEventListener('paste',function(e){
+  if(inField(e)||UI.lock||!UI.loaded||!D||!D.cats.length)return;
+  var txt=e.clipboardData&&e.clipboardData.getData('text');if(!txt)return;e.preventDefault();
+  if(txt.trim().length<10){toast('В буфере нет чека');return}
+  var st=ingestReceipt(txt.slice(0,6000),Date.now());
+  if(st==='none'){toast('В буфере не похоже на чек');return}
+  if(st==='dup'){toast('Этот чек уже записан');return}
+  rebuild();persist();toast(st==='added'?'Чек записан':'Чек ждёт категорию');if(!UI.editor)render();
+});
+/* подсказки графиков при наведении мыши */
+document.addEventListener('mouseover',function(e){if(TOUCH)return;var tp=e.target.closest&&e.target.closest('[data-tip]');if(tp)showTip(tp,e);else hideTip()});
+/* установка в Chrome (Windows): своя кнопка в «Настройках» */
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();UI.pwa=e;if(UI.tab==='settings'&&!UI.setView)render()});
+window.addEventListener('appinstalled',function(){UI.pwa=null});
+window.addEventListener('resize',deskCheck);deskCheck();
 
 /* iOS ignores user-scalable=no: block pinch-zoom by hand */
 ['gesturestart','gesturechange','gestureend'].forEach(function(n){document.addEventListener(n,function(e){e.preventDefault()},{passive:false})});
