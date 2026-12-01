@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.2'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.3'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -1447,25 +1447,16 @@ function syPayload(d){return{v:1,tx:d.tx,cats:d.cats,goals:d.goals,inbox:d.inbox
 /* сравнение без учёта порядка ключей и записей */
 function stable(v){if(Array.isArray(v))return '['+v.map(stable).join(',')+']';if(v&&typeof v==='object')return '{'+Object.keys(v).sort().filter(function(k){return v[k]!==undefined}).map(function(k){return JSON.stringify(k)+':'+stable(v[k])}).join(',')+'}';return JSON.stringify(v===undefined?null:v)}
 function canon(p){var q={};Object.keys(p).forEach(function(k){q[k]=p[k]});['tx','cats','goals','inbox'].forEach(function(k){q[k]=(p[k]||[]).slice().sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0})});['apSeen','rcSeen'].forEach(function(k){q[k]=(p[k]||[]).slice().sort()});return stable(q)}
-/* «взять всё с сервера»: данные этого устройства заменяются серверными (кроме служебных полей Apple Pay) */
-function syReplace(L,R){var M={};Object.keys(L).forEach(function(k){M[k]=L[k]});['tx','cats','goals','inbox','del','mt','zero','mcat','mname','limit','apSeen','rcSeen','lastBackup','importedAt'].forEach(function(k){if(R[k]!==undefined)M[k]=R[k]});
-  if(R.apc&&R.apc.url){M.ap={};Object.keys(L.ap||{}).forEach(function(x){M.ap[x]=L.ap[x]});M.ap.url=R.apc.url;M.ap.key=R.apc.key}return M}
-/* «сделать это устройство главным»: всё его — новее, чем на других устройствах */
-function syMakeMain(){var now=Date.now();D.mt=D.mt||{};SYM.concat(['apc']).forEach(function(k){D.mt[k]=now});[D.tx,D.cats,D.goals,D.inbox].forEach(function(a){a.forEach(function(r){r.u=now})})}
-function syMerge(L,R,pref){
-  /* pref='remote' — новое устройство при первом подключении: при равенстве побеждает сервер */
-  var PR=pref==='remote';
+function syMerge(L,R){
   var M={},del={},mt={},lm=L.mt||{},rm=R.mt||{};Object.keys(L).forEach(function(k){M[k]=L[k]});
   [L.del||{},R.del||{}].forEach(function(o){Object.keys(o).forEach(function(k){if(!del[k]||o[k]>del[k])del[k]=o[k]})});M.del=del;
   [['t:','tx'],['c:','cats'],['g:','goals'],['i:','inbox']].forEach(function(p){
     var m={},order=[];(L[p[1]]||[]).forEach(function(r){m[r.id]=r;order.push(r.id)});
-    (R[p[1]]||[]).forEach(function(r){var o=m[r.id];if(!o){m[r.id]=r;order.push(r.id);return}var a=o.u||0,b=r.u||0;if(b>a||(b===a&&(PR||recH(r)>recH(o))))m[r.id]=r});
+    (R[p[1]]||[]).forEach(function(r){var o=m[r.id];if(!o){m[r.id]=r;order.push(r.id);return}var a=o.u||0,b=r.u||0;if(b>a||(b===a&&recH(r)>recH(o)))m[r.id]=r});
     M[p[1]]=order.map(function(id){return m[id]}).filter(function(r){var d=del[p[0]+r.id];return !d||(r.u||0)>d});
   });
   Object.keys(lm).concat(Object.keys(rm)).forEach(function(k){mt[k]=Math.max(lm[k]||0,rm[k]||0)});M.mt=mt;
-  var rNew=function(k){var a=lm[k]||0,b=rm[k]||0;if(b!==a)return b>a;var rv=k==='apc'?R.apc&&R.apc.url:R[k],lv=k==='apc'?L.ap&&L.ap.url:L[k];
-    /* одинаковое время (оба значения старше версии 17): новое устройство берёт серверное; иначе пустое уступает, а из двух разных выбирается одно и то же на обоих устройствах */
-    if(rv==null)return false;if(PR||lv==null)return true;var x=stable(rv),y=stable(lv);return x!==y&&x>y};
+  var rNew=function(k){return (rm[k]||0)>(lm[k]||0)};
   if(rNew('limit'))M.limit=R.limit;
   ['zero','mcat','mname'].forEach(function(k){var a=L[k]||{},b=R[k]||{},o={};if(rNew(k)){Object.keys(a).forEach(function(x){o[x]=a[x]});Object.keys(b).forEach(function(x){o[x]=b[x]})}else{Object.keys(b).forEach(function(x){o[x]=b[x]});Object.keys(a).forEach(function(x){o[x]=a[x]})}M[k]=o});
   if(rNew('apc')&&R.apc&&R.apc.url){M.ap={};Object.keys(L.ap||{}).forEach(function(x){M.ap[x]=L.ap[x]});M.ap.url=R.apc.url;M.ap.key=R.apc.key}
@@ -1502,7 +1493,7 @@ async function syncNow(opt){
     if(ver.v===SY.v&&!SY.dirty&&!opt.force){SY.last=Date.now();SY.err=null;return}
     var g=ver.v&&!opt.overwrite?await syFetch('/sync'):{v:ver.v||0,blob:null},rv=g.v||0,R=await syDec(g.blob);
     for(var tries=0;tries<4;tries++){
-      var M=R?(opt.pull?syReplace(D,R):syMerge(D,R,SY.fresh?'remote':null)):D,P=syPayload(M);
+      var M=R?syMerge(D,R):D,P=syPayload(M);
       if(!R||canon(P)!==canon(R)){
         var res=await syFetch('/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base:rv,blob:await syEnc(P),force:!!opt.overwrite})});
         if(res._s===409){g=await syFetch('/sync');rv=g.v||0;R=await syDec(g.blob);continue}
@@ -1510,7 +1501,7 @@ async function syncNow(opt){
       }
       if(MUTN!==m0){SY.dirty=true;sySoon(1500);break}
       if(M!==D){changed=canon(syPayload(D))!==canon(P);D=M;HS=hsBuild(D);rebuild();flush()}
-      SY.v=rv;SY.dirty=false;SY.fresh=false;SY.last=Date.now();SY.err=null;if(opt.pull){changed=true}break;
+      SY.v=rv;SY.dirty=false;SY.last=Date.now();SY.err=null;break;
     }
   }catch(e){SY.err=syErrText(e)}
   finally{SYB=false;sySave();if(changed&&!UI.editor&&!UI.catEdit)render();else if(UI.tab==='settings'&&UI.setView==='sync')render()}
@@ -1527,12 +1518,6 @@ function viewSync(){
     if(SY.err==='old')h+='<div class="card warn"><div class="wt">Сервер нужно обновить</div><p class="small">На сервере старая версия кода — в ней нет синхронизации. Один раз: «Скопировать код сервера» → dash.cloudflare.com → Workers → ваш сервер → «Edit code» → выделить всё и вставить → «Deploy».</p><button class="btn sm mt" data-act="ap-code">Скопировать код сервера</button></div>';
     if(SY.err==='wrongkey')h+='<div class="card warn"><div class="wt">На сервере данные с другим кодом</div><p class="small">Их зашифровали другим кодом подключения. Подключите это устройство кодом с того устройства, где синхронизация включена первой, или начните заново — тогда данные на сервере заменятся данными этого устройства.</p><button class="btn sm mt" data-act="sy-over">'+(UI.syOverArm?'Точно заменить?':'Начать заново с этого устройства')+'</button></div>';
     h+='<div class="card">'+kv('Состояние',syStatus())+kv('Версия на сервере',String(SY.v||0))+'<button class="btn block mt2" data-act="sy-now"'+(SYB?' disabled':'')+'>'+(SYB?'Синхронизирую…':'Синхронизировать сейчас')+'</button></div>';
-    var lr=limitRowFor(today()),lp=D.limit&&locate(compute(),today()).cur;
-    h+='<div class="card"><h3>Сверка</h3><p class="small" style="margin-top:4px">Сравните эти цифры на телефоне и компьютере — после синхронизации они совпадают.</p><div class="mt">'+kv('Операций',String(D.tx.length))+kv('Категорий',String(D.cats.length))+
-      (lp?kv('Период лимита',range(lp)+' · '+fmt(lp.limit))+kv('Перенос с прошлого',fmtS(lp.carryIn),cls(lp.carryIn)):kv('Лимит','не настроен'))+(lr?kv('Сегодня можно',fmt(lr.lim+lr.carry-(lr.spent||0)),cls(lr.lim+lr.carry-(lr.spent||0))):'')+'</div></div>';
-    h+='<div class="card"><h3>Если на устройствах разное</h3><p class="small">На устройстве, где всё правильно (обычно телефон), нажмите «Сделать это устройство главным» — остальные подтянут его данные за минуту. Если не помогло, на неправильном устройстве нажмите «Взять всё с сервера».</p>'+
-      '<button class="btn ghost block mt" data-act="sy-main">'+(UI.syMainArm?'Точно? Нажмите ещё раз':'Сделать это устройство главным')+'</button><button class="btn ghost block mt" data-act="sy-pull">'+(UI.syPullArm?'Точно заменить данные здесь? Нажмите ещё раз':'Взять всё с сервера')+'</button>'+
-      '<p class="small">«Главным» — данные этого устройства заменят данные на сервере и победят при объединении. «Взять всё с сервера» — данные этого устройства заменятся серверными.</p></div>';
     h+='<div class="card"><h3>Подключить другое устройство</h3><p class="small">Откройте приложение на другом устройстве → «Настройки» → «Синхронизация» → «Подключить по коду» и вставьте этот код. Удобно переслать себе в «Избранное» Telegram и потом удалить сообщение.</p>'+
       (UI.syShow?'<div class="codebox mt">'+esc(syCode())+'</div><button class="btn block mt" data-act="sy-copy">Скопировать код</button>':'<button class="btn ghost block mt" data-act="sy-show">Показать код</button>')+
       '<p class="small">Код — это ключ к вашим данным. Никому его не показывайте.</p></div>';
@@ -2171,10 +2156,8 @@ var A={
   'open-sync':function(){UI.setView='sync';UI.syShow=false;UI.syOffArm=false;window.scrollTo(0,0);syncNow()},
   'sy-start':function(){var a=new Uint8Array(32);crypto.getRandomValues(a);SY={ek:u8b64(a),v:0,dirty:true};sySave();syncNow({force:true});toast('Синхронизация включена')},
   'sy-join':function(){var o=syParse(UI.d.sycode);if(!o){toast('Это не код подключения');return}
-    D.ap.url=o.u;D.ap.key=o.k;D.ap.err=null;SY={ek:o.e,v:0,dirty:true,fresh:true};sySave();delete UI.d.sycode;persist();flush();syncNow({force:true});apSync(true);toast('Подключаю…')},
+    D.ap.url=o.u;D.ap.key=o.k;D.ap.err=null;SY={ek:o.e,v:0,dirty:true};sySave();delete UI.d.sycode;persist();flush();syncNow({force:true});apSync(true);toast('Подключаю…')},
   'sy-now':function(){syncNow({force:true});setTimeout(render,50)},
-  'sy-main':function(){if(!UI.syMainArm){UI.syMainArm=true;UI.syPullArm=false;return}UI.syMainArm=false;syMakeMain();flush();syncNow({overwrite:true,force:true});toast('Данные этого устройства стали главными')},
-  'sy-pull':function(){if(!UI.syPullArm){UI.syPullArm=true;UI.syMainArm=false;return}UI.syPullArm=false;syncNow({pull:true,force:true});toast('Беру данные с сервера')},
   'sy-show':function(){UI.syShow=true},
   'sy-copy':function(){var c=syCode();(navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(c):Promise.reject()).then(function(){toast('Код скопирован')},function(){toast('Выделите код и скопируйте вручную')});return 'ov'},
   'sy-off':function(){if(!UI.syOffArm){UI.syOffArm=true;return}UI.syOffArm=false;SY=null;sySave();toast('Синхронизация выключена на этом устройстве')},
