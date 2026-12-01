@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.3'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.2'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -1745,23 +1745,8 @@ function viewBak(){var h=subTop('Резервная копия');
     '<button class="btn block mt" data-act="export">Сохранить копию</button><label class="btn ghost block mt filebtn">Восстановить из файла<input type="file" accept="application/json,.json,text/plain" data-file="backup" hidden></label>'+(UI.pendingKind==='backup'?pendingBox():'')+'</div>';
   return wrap(h);
 }
-/* восстановить только лимит из резервной копии (версия 17.3): операции не трогаются */
-function limRestLimit(){var r=UI.limRest,L=clone(r.limit);if(r.useCut&&r.cut)L=trimLimit(L,r.cut);return L}
-function limRestCard(){
-  var r=UI.limRest,h='<div class="card"><h3>Восстановить лимит из копии</h3>';
-  if(!r)return h+'<p class="small">Берёт из файла резервной копии только настройки лимита: суммы и даты периодов. Операции, категории и всё остальное не меняются. Синхронизация перенесёт лимит на другое устройство.</p><label class="btn ghost block mt filebtn">Выбрать файл копии<input type="file" accept="application/json,.json,text/plain" data-file="limbak" hidden></label></div>';
-  var L=limRestLimit(),t=today(),sv=D.limit,row=null,cur=null;
-  D.limit=L;try{rebuild();var all=compute(),lc=locate(all,t).cur;if(lc){cur=lc;row=lc.rows[diff(lc.start,t)]}}finally{D.limit=sv;rebuild()}
-  h+='<p class="small">'+(r.when?'Копия от '+fmtD(r.when)+'. ':'')+(L.mode==='month'?'Каждый месяц с '+L.startDay+'-го числа':'Свои даты')+'. Последние периоды:</p><div class="mt">'+
-    L.periods.slice(-3).reverse().map(function(p){return kv(range(p),fmt(p.limit))}).join('')+'</div>';
-  if(r.cut)h+='<div class="row mt" style="border:0;padding:0"><span>Начать лимит с '+P(r.cut).d+' '+MONG[P(r.cut).m-1]+'<br><small>Как после «Удалить старые операции»: периоды до этой даты убираются, перенос обнуляется</small></span><button class="sw'+(r.useCut?' on':'')+'" data-act="limrest-cut"></button></div>';
-  if(row)h+='<div class="mt">'+kv('Период',range(cur)+' · '+fmt(cur.limit))+kv('Перенос с прошлого',fmtS(cur.carryIn),cls(cur.carryIn))+kv('Сегодня можно',fmt(row.lim+row.carry-(row.spent||0)),cls(row.lim+row.carry-(row.spent||0)),'total')+'</div>';
-  h+='<div class="btnrow mt2"><button class="btn ghost" data-act="limrest-no">Отмена</button><button class="btn" data-act="limrest-go">'+(UI.limRestArm?'Точно? Ещё раз':'Восстановить лимит')+'</button></div></div>';
-  return h;
-}
 function viewLim(){var h=subTop('Лимит');
   h+=D.limit?limitCard():'<p class="sub">Задай сумму на период — приложение посчитает лимит на каждый день.</p>'+viewLimitSetup();
-  h+=limRestCard();
   return wrap(h);
 }
 function viewSettings(){
@@ -1956,10 +1941,6 @@ function summarize(cats,tx){
   return tx.length+' '+plural(tx.length,'операция','операции','операций')+' ('+e+' расх., '+i+' дох.), '+cats.length+' '+plural(cats.length,'категория','категории','категорий')+(dates.length?', с '+shortDate(dates[0])+' '+dates[0].slice(0,4)+' по '+shortDate(dates[dates.length-1])+' '+dates[dates.length-1].slice(0,4):'')+'.';
 }
 function handleFile(kind,file){
-  if(kind==='limbak'){var fr2=new FileReader();fr2.onload=function(){var v=parseBackup(fr2.result),L=v&&(v.full?v.data.limit:v.limitOnly);
-      if(!L||!L.periods||!L.periods.length){toast('В этом файле нет настроек лимита');return}
-      var first=D.tx.reduce(function(a,t){return !a||t.date<a?t.date:a},null);
-      UI.limRest={limit:clone(L),when:v.full&&v.data.lastBackup||null,cut:first?mkOf(first)+'-01':null,useCut:!!(first&&L.periods[0].start<first)};render()};fr2.readAsText(file);return}
   if(kind==='mm'){
     toast('Читаю файл…');
     Promise.all([loadSql(),file.arrayBuffer()]).then(function(r){
@@ -2231,9 +2212,6 @@ var A={
   'open-lim':function(){UI.setView='lim';window.scrollTo(0,0)},
   'open-imp':function(){UI.setView='imp';window.scrollTo(0,0)},
   'open-bak':function(){UI.setView='bak';window.scrollTo(0,0)},
-  'limrest-cut':function(){UI.limRest.useCut=!UI.limRest.useCut;UI.limRestArm=false},
-  'limrest-no':function(){UI.limRest=null;UI.limRestArm=false},
-  'limrest-go':function(){if(!UI.limRestArm){UI.limRestArm=true;return}UI.limRestArm=false;D.limit=limRestLimit();reconcile();rebuild();persist();flush();UI.limRest=null;toast('Лимит восстановлен');if(SY&&SY.ek)syncNow({force:true})},
   'open-trim':function(){UI.setView='trim';UI.trimArm=false;if(!UI.d.trimDate)UI.d.trimDate=mkOf(today())+'-01';window.scrollTo(0,0)},
   'trim-lim':function(){UI.trimLim=UI.trimLim===false;UI.trimArm=false},
   'trim-go':function(){var cut=UI.d.trimDate,pl=trimPlan(cut,UI.trimLim!==false);if(!pl.tx){toast('До этой даты операций нет');return}
