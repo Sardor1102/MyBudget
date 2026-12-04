@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.3'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.4'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -1500,7 +1500,7 @@ async function syncNow(opt){
         rv=res.v;
       }
       if(MUTN!==m0){SY.dirty=true;sySoon(1500);break}
-      if(M!==D){changed=canon(syPayload(D))!==canon(P);D=M;HS=hsBuild(D);rebuild();flush()}
+      if(M!==D){changed=canon(syPayload(D))!==canon(P);D=M;HS=hsBuild(D);rebuild();flush();if(dedupNow())changed=true}
       SY.v=rv;SY.dirty=false;SY.last=Date.now();SY.err=null;break;
     }
   }catch(e){SY.err=syErrText(e)}
@@ -1884,6 +1884,10 @@ function viewCatEdit(){
     h+='<div class="row"><span>Порядок</span><div class="btnrow"><button class="btn sm ghost" data-act="cat-move" data-val="-1">↑ Выше</button><button class="btn sm ghost" data-act="cat-move" data-val="1">↓ Ниже</button></div></div>';
     if(!c.parent&&!c.archived)h+='<button class="btn ghost block mt" data-act="cat-sub">+ Добавить подкатегорию</button>';
     h+='<button class="btn ghost block mt" data-act="cat-arch">'+(c.archived?'Показать снова':'Скрыть из выбора')+'</button>';
+    var cand=D.cats.filter(function(x){return x.id!==c.id&&x.type===c.type&&!x.archived&&(c.parent?!!x.parent:!x.parent)}).sort(function(a,b){return catLabel(a.id)<catLabel(b.id)?-1:1});
+    if(cand.length){h+='<button class="btn ghost block mt" data-act="cat-mopen">Объединить с другой категорией</button>';
+      if(e.mOpen){var to=e.mTo&&C.cat[e.mTo];h+='<p class="small">'+(to?'Все операции «'+esc(splitName(c.name).label)+'»'+(c.parent?'':' и её подкатегории')+' перейдут в «'+esc(catLabel(to.id))+'», а «'+esc(splitName(c.name).label)+'» удалится. Нажмите ещё раз, чтобы подтвердить.':'Выберите, куда перенести операции «'+esc(splitName(c.name).label)+'». Сама категория удалится.')+'</p><div class="chips">'+
+        cand.map(function(x){return '<button class="chip'+(e.mTo===x.id?' on':'')+'" data-act="cat-merge" data-id="'+x.id+'"><i class="rdot" style="background:'+colorOf(topId(x.id))+'"></i>'+esc(catLabel(x.id))+'</button>'}).join('')+'</div>'}}
     if(!n&&!kids)h+='<button class="btn ghost block mt danger" data-act="cat-del">'+(e.delArm?'Точно удалить?':'Удалить')+'</button>';
     else h+='<p class="small">'+(n?n+' '+plural(n,'операция','операции','операций')+' в этой категории':'Есть подкатегории')+' — удалить нельзя, можно только скрыть.</p>';
   }
@@ -1954,7 +1958,7 @@ function applyPending(){
     toast('Импортировано: '+pd.tx.length+' '+plural(pd.tx.length,'операция','операции','операций'));
   }else if(pd.full){D=pd.data;toast('Данные восстановлены')}
   else if(pd.limitOnly){D.limit=pd.limitOnly;toast('Настройки лимита перенесены')}
-  UI.pending=null;UI.pendingKind=null;UI.hist=null;rebuild();reconcile();persist();
+  UI.pending=null;UI.pendingKind=null;UI.hist=null;rebuild();reconcile();persist();dedupNow();
 }
 function exportBackup(){
   var t=today(),txt=JSON.stringify({app:'budget',v:2,exported:new Date().toISOString(),data:D}),name='budget-'+t+'.json';
@@ -1964,9 +1968,33 @@ function exportBackup(){
   else dl();
   function dl(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);mark()}
 }
+/* ================= одинаковые категории (версия 17.4) ================= */
+/* Дубли появлялись, когда на одном устройстве были стандартные категории («Начать с нуля», случайные id), а на другом — свои,
+   и синхронизация объединяла оба набора. Категории с одинаковым названием, типом и родителем сливаются в одну:
+   остаётся та, где больше операций (иначе не скрытая, из «Умного счёта», с меньшим id — одинаково на обоих устройствах). */
+function catKeyName(c){return splitName(c.name).label.trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ')}
+function mergeCatInto(c,keep){if(!c||!keep||c.id===keep.id)return;
+  D.tx.forEach(function(t){if(t.cat===c.id)t.cat=keep.id});
+  D.cats.forEach(function(x){if(x.parent===c.id)x.parent=keep.parent?keep.parent:keep.id});
+  Object.keys(D.mcat).forEach(function(k){if(D.mcat[k]===c.id)D.mcat[k]=keep.id});
+  if(!keep.icon&&c.icon)keep.icon=c.icon;if(!keep.grp&&c.grp)keep.grp=c.grp;if(keep.archived&&!c.archived)keep.archived=false;
+  D.cats=D.cats.filter(function(x){return x!==c})}
+function dedupCats(){
+  var merged=0;
+  for(var g=0;g<5;g++){var cnt={},groups={},any=false;D.tx.forEach(function(t){cnt[t.cat]=(cnt[t.cat]||0)+1});
+    var tot=function(c){var n=cnt[c.id]||0;D.cats.forEach(function(x){if(x.parent===c.id)n+=cnt[x.id]||0});return n};
+    D.cats.forEach(function(c){var k=c.type+'|'+(c.parent||'')+'|'+catKeyName(c);(groups[k]||(groups[k]=[])).push(c)});
+    Object.keys(groups).forEach(function(k){var l=groups[k];if(l.length<2)return;any=true;
+      l.sort(function(a,b){return tot(b)-tot(a)||((a.archived?1:0)-(b.archived?1:0))||((String(b.id).indexOf('mm:')===0)-(String(a.id).indexOf('mm:')===0))||(a.id<b.id?-1:1)});
+      l.slice(1).forEach(function(c){mergeCatInto(c,l[0]);merged++})});
+    if(!any)break}
+  return merged;
+}
+function dedupNow(){var n=dedupCats();if(n){rebuild();persist();toast('Объединены одинаковые категории: '+n)}return n}
 function defaultCats(){
   var e=['🍜 Еда','🚖 Транспорт','🏠 Дом','🧥 Одежда','🧘🏼 Здоровье','💆‍♂️ Развлечения','🎁 Подарки','📦 Другое'],i=['💰 Зарплата','🏅 Бонус','🎁 Подарок','📦 Другое'];
-  return e.map(function(n,k){return{id:newId(),name:n,type:'exp',parent:null,order:k+1,archived:false,nl:false}}).concat(i.map(function(n,k){return{id:newId(),name:n,type:'inc',parent:null,order:k+1,archived:false,nl:false}}));
+  /* постоянные id: на двух устройствах «Начать с нуля» даёт одни и те же категории, синхронизация их не задваивает */
+  return e.map(function(n,k){return{id:'def-e'+(k+1),name:n,type:'exp',parent:null,order:k+1,archived:false,nl:false}}).concat(i.map(function(n,k){return{id:'def-i'+(k+1),name:n,type:'inc',parent:null,order:k+1,archived:false,nl:false}}));
 }
 function isStandalone(){return window.navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)}
 
@@ -2156,6 +2184,7 @@ var A={
   'open-sync':function(){UI.setView='sync';UI.syShow=false;UI.syOffArm=false;window.scrollTo(0,0);syncNow()},
   'sy-start':function(){var a=new Uint8Array(32);crypto.getRandomValues(a);SY={ek:u8b64(a),v:0,dirty:true};sySave();syncNow({force:true});toast('Синхронизация включена')},
   'sy-join':function(){var o=syParse(UI.d.sycode);if(!o){toast('Это не код подключения');return}
+    if(!D.tx.length){D.cats=[];D.goals=[];rebuild();HS=hsBuild(D)} /* пустое устройство не добавляет свои стандартные категории к данным другого */
     D.ap.url=o.u;D.ap.key=o.k;D.ap.err=null;SY={ek:o.e,v:0,dirty:true};sySave();delete UI.d.sycode;persist();flush();syncNow({force:true});apSync(true);toast('Подключаю…')},
   'sy-now':function(){syncNow({force:true});setTimeout(render,50)},
   'sy-show':function(){UI.syShow=true},
@@ -2259,6 +2288,9 @@ var A={
     var c=C.cat[UI.catEdit.id],sib=D.cats.filter(function(x){return x.type===c.type&&(x.parent||null)===(c.parent||null)&&x.archived===c.archived}).sort(function(a,b){return a.order-b.order});
     var i=sib.indexOf(c),j=i+(+el.dataset.val);if(j<0||j>=sib.length)return 'ov';var tmp=sib[i];sib[i]=sib[j];sib[j]=tmp;sib.forEach(function(x,k){x.order=k+1});rebuild();persist();return 'both';
   },
+  'cat-mopen':function(){var e=UI.catEdit;e.mOpen=!e.mOpen;e.mTo=null;return 'ov'},
+  'cat-merge':function(el){var e=UI.catEdit,c=C.cat[e.id],to=C.cat[el.dataset.id];if(!c||!to)return 'ov';if(e.mTo!==to.id){e.mTo=to.id;return 'ov'}
+    var n=D.tx.filter(function(t){return t.cat===c.id||(C.cat[t.cat]&&C.cat[t.cat].parent===c.id)}).length;mergeCatInto(c,to);dedupCats();UI.catEdit=null;rebuild();persist();toast('Перенесено операций: '+n+' → «'+splitName(to.name).label+'»');return 'both'},
   'cat-arch':function(){var c=C.cat[UI.catEdit.id];c.archived=!c.archived;rebuild();persist();toast(c.archived?'Скрыта':'Снова в выборе');UI.catEdit=null},
   'cat-del':function(){var e=UI.catEdit;if(!e.delArm){e.delArm=true;return 'ov'}D.cats=D.cats.filter(function(c){return c.id!==e.id});UI.catEdit=null;rebuild();persist();toast('Удалено')},
   'start-empty':function(){D.cats=defaultCats();rebuild();persist()},
@@ -2357,7 +2389,7 @@ async function init(){
   if(fresh){try{var old=JSON.parse(localStorage.getItem('budget-tracker-v1')||'null');if(old&&old.settings&&Array.isArray(old.settings.periods)&&old.settings.periods.length){D.limit=old.settings;persist()}}catch(e){}}
   var sc=idb?await idbGet('sec'):null;if(!sc){try{sc=JSON.parse(localStorage.getItem('budget-sec')||'null')}catch(e){}}SEC=sc||{};
   if(SEC.pin)UI.lock={mode:'unlock',buf:''};
-  rebuild();reconcile();UI.loaded=true;fabWant();render();
+  rebuild();reconcile();UI.loaded=true;dedupNow();fabWant();render();
   if(SEC.pin&&SEC.fid)setTimeout(function(){fidUnlock(true)},350);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(function(){});
