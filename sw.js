@@ -1,6 +1,6 @@
 // Офлайн-кэш: приложение открывается без интернета.
 // Новая версия ставится кнопкой «Обновить» в настройках (её показывает version.json).
-const CACHE = 'budget-v17.4';
+const CACHE = 'budget-v17.5';
 const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './sql-wasm.js', './sql-wasm.wasm'];
 
 self.addEventListener('install', e => {
@@ -27,4 +27,45 @@ self.addEventListener('fetch', e => {
       return cached || fresh;
     })
   ));
+});
+
+// Уведомления (версия 17.5). Сервер присылает только {k:'d'|'w', d:'YYYY-MM-DD'} — итог дня или отчёт за неделю.
+// Текст заранее собирает приложение на этом устройстве (IndexedDB budget-app / kv / notes) — сервер его не видит.
+const NOTE_FALLBACK = {
+  d: { title: 'Итог дня', body: 'Откройте приложение, чтобы внести траты за день.' },
+  w: { title: 'Отчёт за неделю', body: 'Нажмите, чтобы открыть.' },
+};
+function readNotes() {
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open('budget-app', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => {
+        try {
+          const q = r.result.transaction('kv', 'readonly').objectStore('kv').get('notes');
+          q.onsuccess = () => res(q.result || null);
+          q.onerror = () => res(null);
+        } catch (e) { res(null); }
+      };
+      r.onerror = () => res(null);
+    } catch (e) { res(null); }
+  });
+}
+self.addEventListener('push', e => {
+  let p = {};
+  try { p = e.data ? e.data.json() : {}; } catch (x) {}
+  const k = p.k === 'w' ? 'w' : 'd';
+  e.waitUntil(readNotes().then(n => {
+    const m = (n && n.days && n.days[p.d] && n.days[p.d][k]) || NOTE_FALLBACK[k];
+    const url = './?n=' + k + (k === 'w' && m.wk ? '&d=' + m.wk : '');
+    return self.registration.showNotification(m.title, { body: m.body, tag: 'budget-' + k, icon: 'icon-192.png', data: { url } });
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    for (const c of list) if ('focus' in c) { c.postMessage({ open: url }); return c.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.4'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.5'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -128,7 +128,7 @@ function idbGet(k){return new Promise(function(res){try{var q=idb.transaction('k
 function idbPut(k,v){return new Promise(function(res,rej){try{var t=idb.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=function(){res()};t.onerror=function(){rej(t.error)};t.onabort=function(){rej(t.error)}}catch(e){rej(e)}})}
 function lsSave(d){try{localStorage.setItem('budget-app-v2',JSON.stringify(d));return true}catch(e){toast('Не удалось сохранить!');return false}}
 function persist(){MUTN++;clearTimeout(saveT);saveT=setTimeout(flush,120)}
-function flush(){clearTimeout(saveT);saveT=null;if(!D)return;if(stamp()&&SY&&SY.ek){SY.dirty=true;sySave();sySoon()}var data=clone(D);if(idb)idbPut('state',data).catch(function(){lsSave(data)});else lsSave(data);wsSoon()}
+function flush(){clearTimeout(saveT);saveT=null;if(!D)return;if(stamp()&&SY&&SY.ek){SY.dirty=true;sySave();sySoon()}var data=clone(D);if(idb)idbPut('state',data).catch(function(){lsSave(data)});else lsSave(data);wsSoon();notesSoon()}
 document.addEventListener('visibilitychange',function(){
   if(document.hidden){UI.hiddenAt=Date.now();if(saveT)flush();return}
   if(SEC.pin&&UI.hiddenAt&&Date.now()-UI.hiddenAt>LOCK_MS&&!(UI.lock&&UI.lock.mode==='unlock'))lockNow();
@@ -435,14 +435,14 @@ function forecastAt(d){
 }
 function dailyNote(d){
   d=d||today();var spent=sumExp(d,d),r=limitRowFor(d);
-  if(!entered(d))return{title:'Сегодня ещё нет операций',body:'Внеси расходы за день'+(r?' · доступно сегодня '+fmt(r.carry+r.lim):'')+'.'};
+  if(!entered(d))return{title:'Сегодня ещё нет операций',body:'Внеси расходы за день'+(r?(r.carry+r.lim>=0?' · доступно сегодня '+fmt(r.carry+r.lim):' · недостаток '+fmt(-(r.carry+r.lim))):'')+'.'};
   if(!r)return{title:'Итог дня',body:'Сегодня потрачено '+fmt(spent)+'.'};
   var nx=limitRowFor(addDays(d,1)),tm=nx?r.rest+nx.lim:0,tail=nx?(tm>=0?'Завтра доступно '+fmt(tm)+'.':'Завтра: недостаток '+fmt(-tm)+'.'):'Период закончился: '+(r.rest<0?'недостаток ':'остаток ')+fmtS(r.rest)+'.';
   var d0=r.lim-r.spent;
   return{title:d0>=0?'В лимите · сэкономлено '+fmt(d0):'Перерасход '+fmt(-d0),body:'Потрачено '+fmt(r.spent)+' из '+fmt(r.lim)+'. '+tail};
 }
-function weekReport(d){
-  d=d||today();var from=weekStart(d),to=addDays(from,6),upto=to<today()?to:today(),pf=addDays(from,-7),pt=addDays(upto,-7);
+function weekReport(d,asOf){
+  d=d||today();asOf=asOf||today();var from=weekStart(d),to=addDays(from,6),upto=to<asOf?to:asOf,pf=addDays(from,-7),pt=addDays(upto,-7);
   var exp=sumExp(from,upto),prev=sumExp(pf,pt),inc=0,cats={},big=null;
   D.tx.forEach(function(t){if(t.date<from||t.date>upto||isNX(t.cat))return;if(t.type==='inc'){inc+=t.amount;return}var k=topId(t.cat);cats[k]=(cats[k]||0)+t.amount;if(!big||t.amount>big.amount)big=t});
   var top=Object.keys(cats).map(function(k){return{id:k,s:cats[k]}}).sort(function(a,b){return b.s-a.s}).slice(0,3);
@@ -452,8 +452,8 @@ function weekReport(d){
   return{from:from,to:to,upto:upto,exp:exp,prev:prev,pct:prev?Math.round((exp-prev)/prev*100):null,inc:inc,top:top,big:big,
     lim:D.limit?{days:rows.length,ok:ok,over:over,na:na,net:net,carry:last?last.rest:null,streak:streakTo(upto),fc:forecastAt(upto)}:null,nodays:nodays};
 }
-function weeklyNote(d){
-  var w=weekReport(d),b='Расходы '+fmt(w.exp)+(w.pct!==null?' ('+(w.pct<=0?'на '+Math.abs(w.pct)+' % меньше':'на '+w.pct+' % больше')+')':'');
+function weeklyNote(d,asOf){
+  var w=weekReport(d,asOf),b='Расходы '+fmt(w.exp)+(w.pct!==null?' ('+(w.pct<=0?'на '+Math.abs(w.pct)+' % меньше':'на '+w.pct+' % больше')+')':'');
   if(w.lim)b+=' · в лимите '+w.lim.ok+' из '+w.lim.days+' дн.'+(w.lim.carry!==null?' · '+(w.lim.carry<0?'недостаток ':'переходит ')+fmtS(w.lim.carry):'');
   return{title:'Неделя '+P(w.from).d+(P(w.from).m!==P(w.to).m?' '+MONS[P(w.from).m-1]:'')+'–'+shortDate(w.to),body:b+'. Нажми — полный отчёт.'};
 }
@@ -472,19 +472,119 @@ function viewReport(){
   }
   if(w.top.length){var mx=w.top[0].s;h+='<div class="card"><h3>Больше всего</h3>'+w.top.map(function(x){var c=C.cat[x.id];return '<div class="rtop">'+catBadge(c)+'<div class="rtm"><div class="between"><b>'+esc(c?splitName(c.name).label:'Без категории')+'</b><b>'+fmt(x.s)+'</b></div><div class="rbar"><i style="width:'+Math.max(4,Math.round(x.s/mx*100))+'%;background:'+colorOf(x.id)+'"></i></div></div></div>'}).join('')+'</div>'}
   if(w.big)h+='<div class="card"><h3>Самая крупная покупка</h3><div class="mt">'+txRow(w.big)+'</div></div>';
-  h+='<div class="card">'+kv('Дней без операций',w.nodays?'<span class="neg">'+w.nodays+'</span>':'0')+kv('Бюджеты по категориям','<span class="muted">появятся вместе с бюджетами</span>')+'</div>';
+  h+='<div class="card">'+kv('Дней без операций',w.nodays?'<span class="neg">'+w.nodays+'</span>':'0')+'</div>';
   return wrap(h);
 }
+/* ================= уведомления (версия 17.5): Web Push через сервер Apple Pay =================
+   Сервер по расписанию шлёт только сигнал {k:'d'|'w', d:дата}. Текст лежит на телефоне: приложение заранее
+   собирает его на 15 дней вперёд (IndexedDB kv/notes) — service worker берёт запись за дату и показывает. */
+var PU=(function(){try{return JSON.parse(localStorage.getItem('budget-push')||'null')}catch(e){return null}})()||{};
+function puSave(){try{localStorage.setItem('budget-push',JSON.stringify(PU))}catch(e){}}
+function puOK(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
+function puDef(){if(PU.daily==null){PU.daily=true;PU.dh=21;PU.weekly=true;PU.wd=6;PU.wh=20}}
+function hh(h){return pad(h)+':00'}
+function puStatus(){
+  if(!apBase())return 'Нужен подключённый сервер (Apple Pay)';
+  if(!puOK())return TOUCH&&!isStandalone()?'Работают в приложении с экрана «Домой»':'Браузер не поддерживает';
+  if(PU.lost)return '<span class="neg">Отключились — включите снова</span>';
+  if(!PU.on)return 'Выключены';
+  var a=[];if(PU.daily)a.push('итог дня в '+hh(PU.dh));if(PU.weekly)a.push('неделя — '+WD[PU.wd].toLowerCase()+' '+hh(PU.wh));
+  return '<span class="pos">Включены</span>'+(a.length?' · '+a.join(', '):'');
+}
+/* недельный отчёт в день отправки: в воскресенье — эта неделя, в другие дни — прошлая полная неделя */
+function puWeekOf(d){return PU.wd===6?d:addDays(weekStart(d),-1)}
+function notesBuild(){
+  if(!D||!PU.on||!idb)return Promise.resolve();var t=today(),days={};
+  for(var i=-1;i<15;i++){var d=addDays(t,i),e={};
+    e.d=dailyNote(d);
+    if(wdi(d)===PU.wd||i===0){var wk=wdi(d)===PU.wd?puWeekOf(d):d,w=weeklyNote(wk,d);w.wk=wk;e.w=w}
+    days[d]=e}
+  return idbPut('notes',{t:Date.now(),days:days}).catch(function(){});
+}
+var ntT=null;function notesSoon(){if(!PU.on)return;clearTimeout(ntT);ntT=setTimeout(notesBuild,1500)}
+function u8(s){s=String(s).replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
+function puRes(r){if(r.status===404)throw new Error('old');if(r.status===401)throw new Error('Неверный ключ сервера');if(!r.ok)throw new Error('Ошибка сервера '+r.status);return r.json()}
+function puPost(path,body){return fetch(apBase()+path,{method:'POST',headers:{'X-Key':D.ap.key,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'}).then(puRes)}
+function puBody(sub){return{id:PU.id,sub:sub.toJSON(),tz:-new Date().getTimezoneOffset(),daily:!!PU.daily,dh:PU.dh,weekly:!!PU.weekly,wd:PU.wd,wh:PU.wh,site:location.origin+location.pathname.replace(/[^\/]*$/,'')}}
+function puSub(){return navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription()})}
+function puEnable(){
+  if(!apBase()||!D.ap.key){toast('Сначала подключите сервер');return}
+  if(!puOK()){toast(TOUCH&&!isStandalone()?'Сначала установите приложение на экран «Домой»':'Браузер не поддерживает уведомления');return}
+  PU.busy=true;PU.err=null;
+  var pr;try{pr=Notification.requestPermission()}catch(e){pr=null}   // сразу по нажатию — иначе iOS не спросит
+  Promise.resolve(pr).then(function(p){
+    if((p||Notification.permission)!=='granted')throw new Error('denied');
+    return Promise.all([navigator.serviceWorker.ready,fetch(apBase()+'/push/key',{headers:{'X-Key':D.ap.key},cache:'no-store'}).then(puRes)]);
+  }).then(function(a){var reg=a[0],key=a[1].key;
+    return reg.pushManager.getSubscription().then(function(s){if(s&&PU.key!==key)return s.unsubscribe().then(function(){return null});return s})
+      .then(function(s){return s||reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:u8(key)})})
+      .then(function(s){PU.key=key;if(!PU.id)PU.id=newId();puDef();
+        return puPost('/push/sub',puBody(s)).then(function(){PU.on=true;PU.lost=false;PU.ep=s.endpoint;PU.at=Date.now();PU.tz=-new Date().getTimezoneOffset();puSave();toast('Уведомления включены');return notesBuild()})});
+  }).catch(function(e){PU.err=e&&e.message||'Не получилось';puSave()}).then(function(){PU.busy=false;render()});
+}
+function puDisable(){
+  PU.on=false;PU.lost=false;PU.err=null;puSave();
+  if(puOK())puSub().then(function(s){return s&&s.unsubscribe()}).catch(function(){});
+  if(apBase()&&PU.id)puPost('/push/unsub',{id:PU.id}).catch(function(){});
+  toast('Уведомления выключены');
+}
+var puT=null;
+function puUpdSoon(){if(!PU.on)return;notesSoon();clearTimeout(puT);puT=setTimeout(function(){
+  puSub().then(function(s){if(!s)throw new Error('lost');return puPost('/push/sub',puBody(s))}).then(function(){PU.at=Date.now();PU.err=null;puSave()})
+    .catch(function(e){PU.err=e&&e.message;puSave();render()})},700)}
+function puTest(k){
+  if(!PU.on)return;toast('Отправляю…');
+  notesBuild().then(function(){return puPost('/push/test',{id:PU.id,k:k})}).then(function(j){
+    if(j.st>=200&&j.st<300)toast('Отправлено — придёт через несколько секунд');
+    else if(j.st===404||j.st===410){PU.on=false;PU.lost=true;puSave();toast('Подписка устарела — включите уведомления заново');render()}
+    else toast('Сервис уведомлений ответил: '+(j.st||'нет ответа'));
+  }).catch(function(e){toast(e&&e.message==='old'?'На сервере старый код':'Нет связи с сервером')});
+}
+/* при запуске: подписка на месте? сервер знает актуальный адрес и часовой пояс? */
+function puCheck(){
+  if(!PU.on||!puOK()||!apBase())return;
+  if(Notification.permission!=='granted'){PU.on=false;PU.lost=true;puSave();return}
+  puSub().then(function(s){
+    if(!s){PU.on=false;PU.lost=true;puSave();if(UI.loaded&&!UI.editor)render();return}
+    notesSoon();
+    var tz=-new Date().getTimezoneOffset();
+    if(s.endpoint!==PU.ep||tz!==PU.tz||Date.now()-(PU.at||0)>3*864e5)
+      return puPost('/push/sub',puBody(s)).then(function(){PU.ep=s.endpoint;PU.tz=tz;PU.at=Date.now();puSave()});
+  }).catch(function(){});
+}
+/* открыли по нажатию на уведомление: ?n=w&d=дата — отчёт за неделю, ?n=d — лимит */
+function puOpen(search){
+  var m=/[?&]n=([dw])(?:&d=(\d{4}-\d\d-\d\d))?/.exec(search||'');if(!m)return;
+  UI.editor=null;UI.sheet=null;
+  if(m[1]==='w'){UI.report=m[2]&&isDate(m[2])?m[2]:today()}else{UI.report=null;UI.tab='limit';UI.setView=null}
+  try{history.replaceState(null,'',location.pathname)}catch(e){}
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(e){if(e.data&&e.data.open&&D){try{puOpen(new URL(e.data.open).search)}catch(x){}render();window.scrollTo(0,0)}});
 function viewNotif(){
-  var n=UI.nset||(UI.nset={daily:true,dt:'21:00',weekly:true,wd:6,wt:'20:00'}),h=subTop('Уведомления');
-  function sw(k){return '<button class="sw'+(n[k]?' on':'')+'" data-act="nset-tog" data-val="'+k+'"></button>'}
-  h+='<div class="card"><div class="row" style="border:0;padding-top:0"><span><b>Итог дня</b><br><small>Сколько потрачено, лимит, сколько можно завтра. Если день не внесён — напоминание.</small></span>'+sw('daily')+'</div>'+
-    '<div class="row"><span>Время</span><input class="in" type="time" value="'+n.dt+'" style="width:110px"></div></div>';
-  h+='<div class="card"><div class="row" style="border:0;padding-top:0"><span><b>Отчёт за неделю</b><br><small>Расходы, лимит, прогноз, топ категорий. По нажатию — полный отчёт.</small></span>'+sw('weekly')+'</div>'+
-    '<div class="row"><span>День</span><div class="seg mini wd">'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(function(x,i){return '<button class="'+(n.wd===i?'on':'')+'" data-act="nset-wd" data-val="'+i+'">'+x+'</button>'}).join('')+'</div></div>'+
-    '<div class="row"><span>Время</span><input class="in" type="time" value="'+n.wt+'" style="width:110px"></div></div>';
-  h+='<button class="btn ghost block" data-act="report-open">Посмотреть отчёт за эту неделю</button>';
-  h+='<p class="small" style="margin:12px 4px">Текст уведомлений собирается на телефоне из ваших данных. Сервер знает только адрес для уведомлений и время отправки.</p>';
+  var h=subTop('Уведомления');
+  if(!apBase())return wrap(h+'<div class="card"><p class="small" style="margin-top:0">Уведомления присылает ваш сервер — тот же, что для Apple Pay. Сначала подключите его.</p><button class="btn block mt" data-act="open-ap">Открыть Apple Pay</button></div>');
+  if(!puOK())return wrap(h+'<div class="card"><p class="small" style="margin-top:0">'+(TOUCH&&!isStandalone()?'На iPhone уведомления работают только у приложения на экране «Домой» (iOS 16.4 и новее): Safari → «Поделиться» → «На экран „Домой“», затем откройте приложение с иконки и включите уведомления здесь.':'Этот браузер не поддерживает уведомления. Откройте приложение в Chrome.')+'</p></div>');
+  var err=PU.err==='denied'?'Уведомления запрещены. '+(TOUCH?'iPhone: «Настройки» → «Уведомления» → «Мой бюджет» → «Допуск уведомлений».':'Разрешите их значком замка слева в адресной строке.'):
+    PU.err==='old'?'На сервере старый код — обновите его (Apple Pay и чеки → «Скопировать код сервера»).':PU.err==='lost'?'Подписка пропала — выключите и включите уведомления.':PU.err;
+  if(!PU.on){
+    h+='<div class="card"><p class="small" style="margin-top:0"><b>Итог дня</b> — сколько потрачено, лимит, сколько можно завтра. Если день не внесён — напоминание.</p><p class="small"><b>Отчёт за неделю</b> — расходы и сравнение с прошлой неделей, дни в лимите, остатки. Нажатие открывает полный отчёт.</p>'+
+      (PU.lost?'<p class="small neg">Уведомления отключились (iPhone сбросил подписку или их запретили). Включите снова.</p>':'')+
+      (err?'<p class="small neg">'+esc(err)+'</p>':'')+
+      '<button class="btn block mt" data-act="pu-on"'+(PU.busy?' disabled':'')+'>'+(PU.busy?'Подключаю…':'Включить уведомления')+'</button></div>';
+  }else{
+    var hs=function(k){var o='';for(var i=0;i<24;i++)o+='<option value="'+i+'"'+(PU[k]===i?' selected':'')+'>'+hh(i)+'</option>';return '<select class="in" data-pu="'+k+'" style="width:110px">'+o+'</select>'};
+    var sw=function(k){return '<button class="sw'+(PU[k]?' on':'')+'" data-act="pu-tog" data-val="'+k+'" aria-label="Вкл/выкл"></button>'};
+    h+='<div class="card"><div class="row" style="border:0;padding-top:0"><span><b>Итог дня</b><br><small>Сколько потрачено, лимит, сколько можно завтра. Если день не внесён — напоминание.</small></span>'+sw('daily')+'</div>'+
+      (PU.daily?'<div class="row"><span>Время</span>'+hs('dh')+'</div>':'')+'</div>';
+    h+='<div class="card"><div class="row" style="border:0;padding-top:0"><span><b>Отчёт за неделю</b><br><small>'+(PU.wd===6?'Эта неделя, с понедельника по воскресенье.':'Прошлая неделя, с понедельника по воскресенье.')+' Нажатие — полный отчёт.</small></span>'+sw('weekly')+'</div>'+
+      (PU.weekly?'<div class="row"><span>День</span><div class="seg mini wd">'+WD.map(function(x,i){return '<button class="'+(PU.wd===i?'on':'')+'" data-act="pu-wd" data-val="'+i+'">'+x+'</button>'}).join('')+'</div></div>'+
+      '<div class="row"><span>Время</span>'+hs('wh')+'</div>':'')+'</div>';
+    if(err)h+='<p class="small neg" style="margin:0 4px 12px">'+esc(err)+'</p>';
+    h+='<div class="card"><h3>Проверить</h3><p class="small">Пришлёт уведомление прямо сейчас.</p><div class="between mt" style="gap:8px"><button class="btn ghost" style="flex:1" data-act="pu-test" data-val="d">Итог дня</button><button class="btn ghost" style="flex:1" data-act="pu-test" data-val="w">Неделя</button></div></div>';
+    h+='<button class="btn ghost block" data-act="report-open">Посмотреть отчёт за эту неделю</button>';
+    h+='<button class="btn ghost block danger mt" data-act="pu-off">Выключить уведомления</button>';
+  }
+  h+='<p class="small" style="margin:12px 4px">Текст уведомления собирается на этом устройстве из его данных. Сервер знает только адрес для уведомлений и время отправки. Часовой пояс — как на устройстве.'+(TOUCH?' Работают, даже когда приложение закрыто.':' На компьютере приходят, пока запущен Chrome.')+'</p>';
   return wrap(h);
 }
 
@@ -1762,6 +1862,7 @@ function viewSettings(){
   h+=navRow('open-res','Запас и цели',fmt(RS.total)+' сум'+(RS.inv>0?' · в инвестициях '+fmt(RS.inv):'')+(D.goals.length?' · целей: '+D.goals.length:''));
   h+=navRow('open-ap','Apple Pay и чеки',apStatus());
   h+=navRow('open-sync','Синхронизация',syStatus());
+  h+=navRow('open-notif','Уведомления',puStatus());
   h+=navRow('open-widget','Виджет',!apBase()?'Нужен подключённый Apple Pay':D.ap.ws?'Сводка обновлена '+hm(D.ap.ws):'Кольцо лимита и категории');
   h+=navRow('open-pin','Пароль',SEC.pin?'<span class="pos">Включён</span>'+(SEC.fid?' · '+BIO:''):'Выключен');
   if(!isStandalone()){if(UI.pwa)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">Приложение откроется в своём окне, с иконкой в меню «Пуск» и на панели задач. Работает без интернета.</p><button class="btn mt" data-act="pwa-install">Установить</button></div>';
@@ -2204,8 +2305,11 @@ var A={
     }catch(e){fail()}
   },
   'open-notif':function(){UI.setView='notif';window.scrollTo(0,0)},
-  'nset-tog':function(el){UI.nset[el.dataset.val]=!UI.nset[el.dataset.val]},
-  'nset-wd':function(el){UI.nset.wd=+el.dataset.val},
+  'pu-on':function(){puEnable()},
+  'pu-off':function(){puDisable()},
+  'pu-tog':function(el){var k=el.dataset.val;PU[k]=!PU[k];puSave();puUpdSoon()},
+  'pu-wd':function(el){PU.wd=+el.dataset.val;puSave();puUpdSoon()},
+  'pu-test':function(el){puTest(el.dataset.val)},
   'report-open':function(){UI.report=today();window.scrollTo(0,0)},
   'report-close':function(){UI.report=null;window.scrollTo(0,0)},
   'open-nx':function(){UI.setView='nx';window.scrollTo(0,0)},
@@ -2330,6 +2434,7 @@ document.addEventListener('change',function(e){
   if(el.dataset&&el.dataset.e==='date'&&UI.editor){UI.editor.date=el.value||today();return}
   if(el.dataset&&el.dataset.rp&&isDate(el.value)){if(el.dataset.rp==='from')UI.rFrom=el.value;else UI.rTo=el.value;render();return}
   if(el.dataset&&el.dataset.file&&el.files&&el.files[0]){handleFile(el.dataset.file,el.files[0]);el.value=''}
+  if(el.dataset&&el.dataset.pu){PU[el.dataset.pu]=+el.value;puSave();puUpdSoon();render()}
 });
 document.addEventListener('focusin',function(e){var m=e.target.dataset&&e.target.dataset.mode;if(m){UI.d['lim-mode']=m;document.querySelectorAll('.opt').forEach(function(o){o.classList.toggle('on',o.dataset.opt===m)})}});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&UI.lock){if(e.target.dataset.k==='rec-in')recCheck();else if(e.target.dataset.k==='rec2')recSave()}});
@@ -2389,12 +2494,12 @@ async function init(){
   if(fresh){try{var old=JSON.parse(localStorage.getItem('budget-tracker-v1')||'null');if(old&&old.settings&&Array.isArray(old.settings.periods)&&old.settings.periods.length){D.limit=old.settings;persist()}}catch(e){}}
   var sc=idb?await idbGet('sec'):null;if(!sc){try{sc=JSON.parse(localStorage.getItem('budget-sec')||'null')}catch(e){}}SEC=sc||{};
   if(SEC.pin)UI.lock={mode:'unlock',buf:''};
-  rebuild();reconcile();UI.loaded=true;dedupNow();fabWant();render();
+  rebuild();reconcile();UI.loaded=true;dedupNow();fabWant();puOpen(location.search);render();
   if(SEC.pin&&SEC.fid)setTimeout(function(){fidUnlock(true)},350);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(function(){});
-  setInterval(tick,30000);checkUpdate();apSync(true);statsPing();syncNow();
+  setInterval(tick,30000);checkUpdate();apSync(true);statsPing();syncNow();puCheck();
 }
-window.__budget={get D(){return D},sync:function(o){return syncNow(o)},save:function(){rebuild();persist();flush()},UI:UI,render:render,parseReceipt:parseReceipt,dailyNote:dailyNote,weeklyNote:weeklyNote,widgetSummary:widgetSummary};
+window.__budget={get D(){return D},PU:function(){return PU},notesBuild:function(){return notesBuild()},sync:function(o){return syncNow(o)},save:function(){rebuild();persist();flush()},UI:UI,render:render,parseReceipt:parseReceipt,dailyNote:dailyNote,weeklyNote:weeklyNote,widgetSummary:widgetSummary};
 init();
 })();
