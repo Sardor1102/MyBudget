@@ -14,6 +14,12 @@
 //   GET  /sync     — зашифрованные данные {v, blob} (сервер их прочитать не может: ключ только на устройствах)
 //   POST /sync     — {base, blob}: сохранить, если base совпадает с текущей версией, иначе 409 {v}; {force:true} — перезаписать
 //   POST /sync/clear — удалить данные синхронизации
+//   GET  /push/key   — открытый ключ VAPID для подписки на уведомления (пара ключей создаётся при первом запросе, KV cfg:vapid)
+//   POST /push/sub   — подписка устройства {id, sub, tz, daily, dh, weekly, wd, wh, site} (KV push:subs)
+//   POST /push/unsub — {id}: отписать устройство
+//   POST /push/test  — {id, k:'d'|'w'}: прислать уведомление сейчас
+//   Расписание (Cron Trigger «0 * * * *», раз в час): итог дня и отчёт за неделю в выбранный час.
+//   В уведомлении только {k, d} — текст собирает телефон из своих данных.
 // Каждый запрос — с заголовком X-Key: <ключ из настроек приложения>.
 // Неподтверждённые записи сами удаляются через 30 дней.
 
@@ -46,6 +52,76 @@ function receiptAmt(text) {
   const it = low.search(/итого|jami|к оплате|сумма оплаты/), after = it >= 0 ? vals.find(x => x.i > it && x.v > 0) : null;
   const lab = T.match(/(?:цена|банковские карты|сумма платежа)\s*[:\n ]\s*(\d[\d ]*\d|\d)/i);
   return after ? after.v : lab ? +lab[1].replace(/\D/g, '') : vals.reduce((a, x) => Math.max(a, x.v), 0);
+}
+
+// ---------- Web Push (RFC 8291 aes128gcm + VAPID RFC 8292) ----------
+const te = s => new TextEncoder().encode(s);
+const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const ub64 = s => { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, data));
+}
+async function vapid(env) {
+  let v = await env.QUEUE.get('cfg:vapid', 'json');
+  if (!v) {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    v = { priv: await crypto.subtle.exportKey('jwk', kp.privateKey), pub: b64u(await crypto.subtle.exportKey('raw', kp.publicKey)) };
+    await env.QUEUE.put('cfg:vapid', JSON.stringify(v));
+  }
+  return v;
+}
+async function pushEncrypt(sub, text) {
+  const ua = ub64(sub.keys.p256dh), auth = ub64(sub.keys.auth);
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const as = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', ua, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, kp.privateKey, 256));
+  const ikm = await hmac(await hmac(auth, ecdh), cat(te('WebPush: info\0'), ua, as, new Uint8Array([1])));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmac(salt, ikm);
+  const cek = (await hmac(prk, cat(te('Content-Encoding: aes128gcm\0'), new Uint8Array([1])))).slice(0, 16);
+  const nonce = (await hmac(prk, cat(te('Content-Encoding: nonce\0'), new Uint8Array([1])))).slice(0, 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, cat(te(text), new Uint8Array([2]))));
+  const head = new Uint8Array(21); head.set(salt); new DataView(head.buffer).setUint32(16, 4096); head[20] = 65;
+  return cat(head, as, ct);
+}
+async function pushSend(env, s, data) {
+  const v = await vapid(env), aud = new URL(s.sub.endpoint).origin;
+  const part = o => b64u(te(JSON.stringify(o)));
+  const unsigned = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: /^(https:|mailto:)/.test(s.site || '') ? s.site : 'mailto:budget@example.com' });
+  const pk = await crypto.subtle.importKey('jwk', v.priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pk, te(unsigned));
+  const r = await fetch(s.sub.endpoint, {
+    method: 'POST',
+    headers: { Authorization: 'vapid t=' + unsigned + '.' + b64u(sig) + ', k=' + v.pub, TTL: '14400', Urgency: 'normal', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream' },
+    body: await pushEncrypt(s.sub, JSON.stringify(data)),
+  });
+  return r.status;
+}
+// местное время устройства: tz — смещение в минутах (Ташкент +300)
+function localNow(now, tz) {
+  const t = new Date(now + (+tz || 0) * 60000);
+  return { d: t.toISOString().slice(0, 10), h: t.getUTCHours(), wd: (t.getUTCDay() + 6) % 7 };
+}
+async function pushCron(env, now) {
+  const subs = await env.QUEUE.get('push:subs', 'json');
+  if (!subs) return;
+  let changed = false;
+  for (const id of Object.keys(subs)) {
+    const s = subs[id], L = localNow(now, s.tz), jobs = [];
+    if (s.daily && L.h === s.dh && s.ld !== L.d) jobs.push('d');
+    if (s.weekly && L.h === s.wh && L.wd === s.wd && s.lw !== L.d) jobs.push('w');
+    for (const k of jobs) {
+      const st = await pushSend(env, s, { k, d: L.d }).catch(() => 0);
+      await log(env, { ev: 'push', kind: k, st });
+      if (st === 404 || st === 410) { delete subs[id]; changed = true; break; }
+      if (st >= 200 && st < 300) { if (k === 'd') s.ld = L.d; else s.lw = L.d; changed = true; }
+    }
+  }
+  if (changed) await env.QUEUE.put('push:subs', JSON.stringify(subs));
 }
 
 async function body(req) {
@@ -135,6 +211,35 @@ export default {
       await env.QUEUE.put('sync:ver', String((+(await env.QUEUE.get('sync:ver')) || 0) + 1));
       return json({ ok: true });
     }
+    if (url.pathname === '/push/key' && req.method === 'GET') return json({ key: (await vapid(env)).pub });
+    if (url.pathname === '/push/sub' && req.method === 'POST') {
+      const b = await body(req), sub = b.sub || {}, id = String(b.id || '').slice(0, 40);
+      if (!id || !/^https:\/\//.test(sub.endpoint || '') || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json({ error: 'sub' }, 400);
+      const h = x => Math.min(23, Math.max(0, Math.floor(+x) || 0));
+      const subs = (await env.QUEUE.get('push:subs', 'json')) || {}, old = subs[id] || {};
+      subs[id] = {
+        sub: { endpoint: String(sub.endpoint).slice(0, 1000), keys: { p256dh: String(sub.keys.p256dh).slice(0, 200), auth: String(sub.keys.auth).slice(0, 100) } },
+        tz: Math.max(-840, Math.min(840, +b.tz || 0)), daily: !!b.daily, dh: h(b.dh), weekly: !!b.weekly, wd: Math.min(6, Math.max(0, +b.wd || 0)), wh: h(b.wh),
+        site: String(b.site || '').slice(0, 200), ld: old.ld, lw: old.lw, at: Date.now(),
+      };
+      const ids = Object.keys(subs);
+      if (ids.length > 10) ids.sort((a, c) => subs[a].at - subs[c].at).slice(0, ids.length - 10).forEach(x => delete subs[x]);
+      await env.QUEUE.put('push:subs', JSON.stringify(subs));
+      return json({ ok: true });
+    }
+    if (url.pathname === '/push/unsub' && req.method === 'POST') {
+      const b = await body(req), subs = (await env.QUEUE.get('push:subs', 'json')) || {};
+      if (subs[b.id]) { delete subs[b.id]; await env.QUEUE.put('push:subs', JSON.stringify(subs)); }
+      return json({ ok: true });
+    }
+    if (url.pathname === '/push/test' && req.method === 'POST') {
+      const b = await body(req), subs = (await env.QUEUE.get('push:subs', 'json')) || {}, s = subs[b.id];
+      if (!s) return json({ error: 'no sub', st: 410 });
+      const st = await pushSend(env, s, { k: b.k === 'w' ? 'w' : 'd', d: localNow(Date.now(), s.tz).d }).catch(() => 0);
+      await log(env, { ev: 'push-test', st });
+      if (st === 404 || st === 410) { delete subs[b.id]; await env.QUEUE.put('push:subs', JSON.stringify(subs)); }
+      return json({ ok: st >= 200 && st < 300, st });
+    }
     if (url.pathname === '/log' && req.method === 'GET') return json((await env.QUEUE.get('cfg:log', 'json')) || []);
     if (url.pathname === '/list' && req.method === 'GET') {
       const list = await env.QUEUE.list({ prefix: 'tx:' });
@@ -150,5 +255,8 @@ export default {
     }
     await log(env, { ev: 'unknown', method: req.method, path: url.pathname.slice(0, 60) });
     return json({ error: 'not found' }, 404);
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(pushCron(env, event.scheduledTime || Date.now()));
   },
 };
