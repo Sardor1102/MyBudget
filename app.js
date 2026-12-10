@@ -21,6 +21,10 @@ function diff(a,b){return Math.round((U(b)-U(a))/864e5)}
 function today(){var D=new Date();return ds(D.getFullYear(),D.getMonth()+1,D.getDate())}
 function localDay(t){var D=new Date(t);return ds(D.getFullYear(),D.getMonth()+1,D.getDate())}
 function dim(y,m){return new Date(Date.UTC(y,m,0)).getUTCDate()}
+/* время операции «ЧЧ:ММ»: из t, если оно настоящее (не условный полдень для прошлых дат и в тот же день) */
+function txTime(x){var t=x&&x.t;if(!(t>1e11)||!isDate(x.date)||t===U(x.date)+12*36e5||localDay(t)!==x.date)return '';return hm(t)}
+function isTime(s){return /^([01]\d|2[0-3]):[0-5]\d$/.test(s||'')}
+function atTime(date,tm){var p=P(date),a=tm.split(':');return new Date(p.y,p.m-1,p.d,+a[0],+a[1]).getTime()}
 function isDate(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||'')}
 function wdi(s){return (new Date(U(s)).getUTCDay()+6)%7}
 function weekStart(s){return addDays(s,-wdi(s))}
@@ -626,7 +630,7 @@ function tabbar(){
   return '<nav class="tabbar">'+b('ops',I.ops,'Операции'+(D&&D.inbox&&D.inbox.length?'<i class="dot"></i>':''))+b('per',I.per,'Расходы')+b('stats',I.stats,'График')+b('limit',I.limit,'Лимит')+b('settings',I.set,'Настройки'+(UI.upd?'<i class="dot"></i>':''))+'</nav>';
 }
 function txRow(t,opts){
-  var title=t.note||catLabel(t.cat),sub=t.note?catLabel(t.cat):(t.memo||'');
+  var title=t.note||catLabel(t.cat),sub=t.note?catLabel(t.cat):(t.memo||''),tm=txTime(t);if(tm)sub=sub?tm+' · '+sub:tm;
   var x=isNX(t.cat),nl=!x&&t.type==='exp'&&!counts(t.cat)&&opts&&opts.markNl,tag=x?(t.type==='exp'?'вложение':'возврат вложений'):nl?'не в лимите':'';
   return '<div class="tx'+(nl||x?' nl':'')+'" data-act="edit-tx" data-id="'+t.id+'">'+catIcon(t.cat)+
     '<div class="tmid"><b>'+esc(title)+'</b>'+(sub||tag?'<span>'+esc(sub)+(tag?(sub?' · ':'')+tag:'')+'</span>':'')+'</div>'+
@@ -773,9 +777,9 @@ function viewSearch(){
 function openEditor(opts){
   var t=opts.id?D.tx.filter(function(x){return x.id===opts.id})[0]:null;
   var ib=opts.inbox?D.inbox.filter(function(x){return x.id===opts.inbox})[0]:null;
-  if(t)UI.editor={id:t.id,type:t.type,date:t.date,expr:String(t.amount),cat:t.cat,note:t.note||'',memo:t.memo||'',panel:null,catParent:null,del:false,t:t.t,mer:t.mer,mk:t.mk||(t.mer?normM(t.mer):null),src:t.src};
-  else if(ib)UI.editor={id:null,inbox:ib.id,mer:ib.mer,mk:ib.mk||normM(ib.mer),src:ib.src||'Apple Pay',type:'exp',date:ib.date,expr:ib.amount?String(ib.amount):'',cat:merCat(ib.mk||normM(ib.mer)),note:(ib.mk&&D.mname[ib.mk])||(isAnon(ib.mk)?'':ib.mer)||'',memo:'',panel:'cat',catParent:null,del:false,t:ib.t};
-  else UI.editor={id:null,type:opts.type||'exp',date:opts.date||today(),expr:'',cat:null,note:'',memo:'',panel:'calc',catParent:null,del:false};
+  if(t)UI.editor={id:t.id,type:t.type,date:t.date,expr:String(t.amount),cat:t.cat,note:t.note||'',memo:t.memo||'',panel:null,catParent:null,del:false,t:t.t,time:txTime(t),time0:txTime(t),date0:t.date,mer:t.mer,mk:t.mk||(t.mer?normM(t.mer):null),src:t.src};
+  else if(ib)UI.editor={id:null,inbox:ib.id,mer:ib.mer,mk:ib.mk||normM(ib.mer),src:ib.src||'Apple Pay',type:'exp',date:ib.date,time:ib.t>1e11&&localDay(ib.t)===ib.date?hm(ib.t):'',expr:ib.amount?String(ib.amount):'',cat:merCat(ib.mk||normM(ib.mer)),note:(ib.mk&&D.mname[ib.mk])||(isAnon(ib.mk)?'':ib.mer)||'',memo:'',panel:'cat',catParent:null,del:false,t:ib.t};
+  else UI.editor={id:null,type:opts.type||'exp',date:opts.date||today(),time:hm(Date.now()),expr:'',cat:null,note:'',memo:'',panel:'calc',catParent:null,del:false};
 }
 function calcEval(expr){
   var toks=String(expr).match(/\d+|[+\-×÷]/g)||[];
@@ -798,6 +802,7 @@ function viewEditor(){
     (E.expr?'<b>'+(hasOp?'= ':'')+fmt(val)+'</b>':'<b class="ph">0</b>')+'<em>сум</em></button>';
   h+='<div class="fbox"><div class="frow'+(E.panel==='cat'?' on':'')+'" data-act="ed-panel" data-val="cat"><span>Категория</span><b class="'+(catTxt?'':'ph')+'">'+(catTxt?esc(catTxt):'Выбрать')+'</b></div>'+
     '<label class="frow"><span>Дата</span><input type="date" data-e="date" value="'+E.date+'"></label>'+
+    '<label class="frow"><span>Время</span><input type="time" data-e="time" value="'+esc(E.time||'')+'"></label>'+
     '<label class="frow"><span>Заметка</span><input data-e="note" value="'+esc(E.note)+'" placeholder="Например, Суши" autocomplete="off" enterkeyhint="done"></label>'+
     '<label class="frow"><span>Описание</span><input data-e="memo" value="'+esc(E.memo)+'" placeholder="Необязательно" autocomplete="off" enterkeyhint="done"></label></div>';
   if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(isAnon(E.mk)?esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого '+(E.mk.indexOf('stir:')===0?'продавца':'терминала')+'.':(E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
@@ -825,11 +830,12 @@ function edSave(more){
   if(!isDate(E.date)){toast('Проверь дату');return false}
   var rec={id:E.id||(E.inbox?'ap'+E.inbox:newId()),type:E.type,date:E.date,amount:a,cat:E.cat,note:E.note.trim(),memo:E.memo.trim(),t:E.t||Date.now()};
   if(!E.id&&!E.inbox&&E.date!==today()){rec.t=U(E.date)+12*36e5}
+  if(isTime(E.time)&&(!E.id||E.time!==E.time0||E.date!==E.date0))rec.t=atTime(E.date,E.time);
   if(E.mer){rec.mer=E.mer;var mk=E.mk||normM(E.mer);if(mk){rec.mk=mk;if(E.type==='exp')D.mcat[mk]=E.cat;if(isAnon(mk)&&rec.note&&rec.note!==E.mer)D.mname[mk]=rec.note}if(E.src)rec.src=E.src}
   if(E.inbox){var ibid=E.inbox;D.inbox=D.inbox.filter(function(x){return x.id!==ibid})}
   if(E.id){D.tx=D.tx.map(function(x){return x.id===E.id?rec:x})}else D.tx.push(rec);
   rebuild();persist();
-  if(more){UI.editor={id:null,type:E.type,date:E.date,expr:'',cat:null,note:'',memo:'',panel:'calc',catParent:null,del:false};toast('Сохранено, вводи следующую')}
+  if(more){UI.editor={id:null,type:E.type,date:E.date,time:E.time,expr:'',cat:null,note:'',memo:'',panel:'calc',catParent:null,del:false};toast('Сохранено, вводи следующую')}
   else{UI.editor=null;toast(E.id?'Изменено':'Сохранено')}
   return true;
 }
@@ -2168,7 +2174,7 @@ function renderOv(){
   ov.className=key&&key!==UI.ovKey?'anim':'';UI.ovKey=key;
   ov.innerHTML=UI.editor?viewEditor():UI.catEdit?viewCatEdit():UI.sheet?viewDaySheet():'';
   document.body.style.overflow=UI.editor||UI.catEdit||UI.sheet?'hidden':'';
-  if(k){var el=ov.querySelector('[data-k="'+k+'"],[data-e="'+k+'"]');if(el&&el.type!=='date'){try{el.focus({preventScroll:true})}catch(e){}}}
+  if(k){var el=ov.querySelector('[data-k="'+k+'"],[data-e="'+k+'"]');if(el&&el.type!=='date'&&el.type!=='time'){try{el.focus({preventScroll:true})}catch(e){}}}
 }
 var tt;function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(tt);tt=setTimeout(function(){toastEl.classList.remove('show')},2200)}
 /* updates: version.json is never cached; the button appears only when a newer version is published */
