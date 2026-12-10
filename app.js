@@ -705,13 +705,44 @@ function pgTitle(k,r){
   if(k==='w'){var a=P(r.from),b=P(r.to);return{b:a.d+(a.m!==b.m?' '+MONG[a.m-1]:'')+' – '+b.d+' '+MONG[b.m-1],s:r.from<=t&&r.to>=t?'Эта неделя':String(b.y)}}
   return{b:mTitle(mkOf(r.from)),s:mkOf(r.from)===mkOf(t)?'Этот месяц':''};
 }
+/* категории вкладки: из D.pg (настраиваются в «Настройках»), иначе — по умолчанию по названиям */
+function pgList(k){
+  if(D.pg&&D.pg[k])return D.pg[k].map(function(id){return C.cat[id]}).filter(function(c){return c&&c.type==='exp'&&!c.parent}).map(function(c){return{n:splitName(c.name).label,c:c}});
+  return PG[k].cats.map(function(n){return{n:n,c:pgCat(n)}});
+}
+function pgNewCat(name){var c={id:newId(),name:name,type:'exp',parent:null,order:tops('exp',true).length+1,archived:false,nl:false};D.cats.push(c);return c}
+/* перед первой правкой: превратить список по умолчанию в D.pg (недостающие категории создаются) */
+function pgMat(){if(D.pg)return;var o={};['d','w','m'].forEach(function(k){o[k]=PG[k].cats.map(function(n){var c=pgCat(n);if(!c)c=pgNewCat(n);else if(c.archived)c.archived=false;return c.id})});D.pg=o;rebuild()}
+function pgWhere(id){var r=null;['d','w','m'].forEach(function(k){if(D.pg[k].indexOf(id)>=0)r=k});return r}
+function viewPgSet(){
+  var h='<div class="topbar" style="justify-content:flex-start"><button class="icon solid" data-act="pgs-back" aria-label="Назад">'+I.back+'</button><h1 style="margin-top:4px;font-size:26px">Вкладки расходов</h1></div>';
+  h+='<p class="small" style="margin:0 4px 12px">Какие категории показываются во вкладках «Ежедневные», «Еженедельные» и «Ежемесячные» на странице «Расходы». Нажмите на категорию, чтобы перенести, поднять, переименовать или убрать её.</p>';
+  var used={};['d','w','m'].forEach(function(k){pgList(k).forEach(function(x){if(x.c)used[x.c.id]=1})});
+  ['d','w','m'].forEach(function(k){var l=pgList(k);
+    h+='<div class="label" style="margin:14px 4px 6px">'+PG[k].t+'</div><div class="card pgset" style="padding:6px 16px">';
+    if(!l.length)h+='<div class="small" style="padding:12px 0">Пока пусто</div>';
+    l.forEach(function(x,i){var id=x.c?x.c.id:'',open=id&&UI.pgOpen===id;
+      h+='<div class="crow" data-act="pgs-open" data-id="'+id+'" style="cursor:pointer">'+catBadge(x.c||{name:x.n})+'<div class="cnm">'+esc(x.n)+(x.c&&x.c.archived?' <span class="small">скрыта</span>':'')+'</div>'+I.down+'</div>';
+      if(open)h+='<div class="gctl" style="padding:4px 0 12px"><div class="seg">'+['d','w','m'].map(function(t){return seg('pgs-mv',t,t==='d'?'Ежедневные':t==='w'?'Еженедельные':'Ежемесячные',k,' data-id="'+id+'"')}).join('')+'</div>'+
+        '<div class="carry mt"><button class="btn sm ghost" data-act="pgs-up" data-id="'+id+'"'+(i===0?' disabled':'')+'>Выше</button><button class="btn sm ghost" data-act="pgs-down" data-id="'+id+'"'+(i===l.length-1?' disabled':'')+'>Ниже</button><button class="btn sm ghost" data-act="cat-edit" data-id="'+id+'">Переименовать</button><button class="btn sm ghost danger" data-act="pgs-rm" data-id="'+id+'">Убрать</button></div></div>';
+    });
+    if(UI.pgAddT===k){
+      var av=tops('exp').filter(function(c){return !used[c.id]&&!c.nx});
+      h+='<div class="gctl" style="padding:10px 0 12px;border-top:1px solid var(--line)">'+(av.length?'<div class="small" style="margin-bottom:8px">Выберите категорию:</div><div class="chips">'+av.map(function(c){return '<button class="chip" data-act="pgs-add" data-val="'+k+'" data-id="'+c.id+'">'+esc(splitName(c.name).label)+'</button>'}).join('')+'</div>':'')+
+        '<div class="carry mt"><input class="in" style="flex:1;width:auto" data-k="pgs-new" placeholder="Новая категория" value="'+esc(draft('pgs-new',''))+'" autocomplete="off"><button class="btn sm" data-act="pgs-create" data-val="'+k+'">Создать</button></div></div>';
+    }else h+='<button class="btn ghost block" style="margin:8px 0 10px" data-act="pgs-addopen" data-val="'+k+'">+ Добавить категорию</button>';
+    h+='</div>';
+  });
+  if(D.pg)h+='<button class="btn ghost block mt2" data-act="pgs-reset">Вернуть как было</button>';
+  return wrap(h);
+}
 function pgSum(cat,r){if(!cat)return 0;var s=0;txIn(r.from,r.to,'exp').forEach(function(t){if(topId(t.cat)===cat.id)s+=t.amount});return s}
 function viewPer(){
   var k=UI.pgT,g=PG[k],a=UI.pgA,r=pgRange(k,a),t=today(),cur=r.to>=t,ttl=pgTitle(k,r);
   var h='<div class="topbar"><h1>Расходы</h1></div>';
   h+='<div class="seg">'+seg('pg-t','d','Ежедневные',k)+seg('pg-t','w','Еженедельные',k)+seg('pg-t','m','Ежемесячные',k)+'</div>';
   h+='<div class="navp"><button class="icon" data-act="pg-nav" data-val="-1" aria-label="Назад">'+I.l+'</button><div class="ttl"><b>'+ttl.b+'</b>'+(ttl.s?'<span>'+ttl.s+'</span>':'')+'</div><button class="icon" data-act="pg-nav" data-val="1" aria-label="Вперёд"'+(cur?' disabled style="opacity:.35"':'')+'>'+I.r+'</button></div>';
-  var cats=g.cats.map(function(n){return{n:n,c:pgCat(n)}}),pr=pgRange(k,pgShift(k,a,-1)),tot=0,ptot=0;
+  var cats=pgList(k),pr=pgRange(k,pgShift(k,a,-1)),tot=0,ptot=0;
   cats.forEach(function(x){tot+=pgSum(x.c,r);ptot+=pgSum(x.c,pr)});
   var per=k==='d'?'день':k==='w'?'неделю':'месяц',prev=k==='d'?'Прошлый день':k==='w'?'Прошлая неделя':'Прошлый месяц';
   h+='<div class="sumrow"><div><span>За '+per+'</span><b>'+fmt(tot)+'</b></div><div><span>'+prev+'</span><b>'+fmt(ptot)+'</b></div><div><span>Разница</span><b class="'+cls(ptot-tot)+'">'+fmtS(tot-ptot)+'</b></div></div>';
@@ -719,6 +750,7 @@ function viewPer(){
     h+='<div class="card pgc"><div class="pgh">'+(c?catBadge(c):catBadge({name:x.n}))+'<b class="pgn">'+esc(c?splitName(c.name).label:x.n)+'</b><b class="pgs">'+fmt(pgSum(c,r))+'</b></div>'+
       '<div class="carry"><input class="in" data-k="'+key+'" data-money data-pg="'+esc(x.n)+'" inputmode="numeric" placeholder="Сумма" value="'+money(key)+'" autocomplete="off"><button class="btn sm" data-act="pg-add" data-val="'+esc(x.n)+'" data-key="'+key+'">Добавить</button></div></div>';
   });
+  if(!cats.length)h+='<div class="empty">Во вкладке нет категорий. Добавьте их: «Настройки → Вкладки расходов».</div>';
   var ids={};cats.forEach(function(x){if(x.c)ids[x.c.id]=1});
   var by={};txIn(r.from,r.to,'exp').forEach(function(t){if(ids[topId(t.cat)])(by[t.date]||(by[t.date]=[])).push(t)});
   var ds=Object.keys(by).sort().reverse();
@@ -728,7 +760,7 @@ function viewPer(){
 function pgAdd(name,key){
   var a=+digits(UI.d[key]);if(!(a>0)){toast('Введи сумму');return false}
   var c=pgCat(name);
-  if(!c){c={id:newId(),name:name,type:'exp',parent:null,order:tops('exp',true).length+1,archived:false,nl:false};D.cats.push(c)}
+  if(!c)c=pgNewCat(name);
   else if(c.archived)c.archived=false;
   var r=pgRange(UI.pgT,UI.pgA),t=today(),d=UI.pgT==='d'?r.from:(t>=r.from&&t<=r.to?t:r.to);
   D.tx.push({id:newId(),type:'exp',date:d,amount:a,cat:c.id,note:'',memo:'',t:d===t?Date.now():U(d)+12*36e5});
@@ -1582,7 +1614,7 @@ var SY=null,SYB=false,syT=null,HS=null,MUTN=0,syTick=0;
 try{SY=JSON.parse(localStorage.getItem('budget-sync')||'null')}catch(e){}
 function sySave(){try{if(SY)localStorage.setItem('budget-sync',JSON.stringify(SY));else localStorage.removeItem('budget-sync')}catch(e){}}
 function syOn(){return !!(SY&&SY.ek&&D&&apBase()&&D.ap.key)}
-var SYM=['limit','zero','mcat','mname'];
+var SYM=['limit','zero','mcat','mname','pg'];
 function recH(r){return JSON.stringify(r,function(k,v){return k==='u'?undefined:v})}
 function syColl(d){return [['t:',d.tx],['c:',d.cats],['g:',d.goals],['i:',d.inbox]]}
 function apcH(d){return JSON.stringify([d.ap.url||'',d.ap.key||''])}
@@ -1597,7 +1629,7 @@ function stamp(){
   var old=now-400*864e5;Object.keys(D.del).forEach(function(k){if(D.del[k]<old)delete D.del[k]});
   return ch;
 }
-function syPayload(d){return{v:1,tx:d.tx,cats:d.cats,goals:d.goals,inbox:d.inbox,del:d.del||{},mt:d.mt||{},zero:d.zero,mcat:d.mcat,mname:d.mname,limit:d.limit,apc:{url:d.ap.url||'',key:d.ap.key||''},apSeen:d.apSeen,rcSeen:d.rcSeen,lastBackup:d.lastBackup||null,importedAt:d.importedAt||null}}
+function syPayload(d){return{v:1,tx:d.tx,cats:d.cats,goals:d.goals,inbox:d.inbox,del:d.del||{},mt:d.mt||{},zero:d.zero,mcat:d.mcat,mname:d.mname,limit:d.limit,apc:{url:d.ap.url||'',key:d.ap.key||''},apSeen:d.apSeen,rcSeen:d.rcSeen,pg:d.pg||null,lastBackup:d.lastBackup||null,importedAt:d.importedAt||null}}
 /* сравнение без учёта порядка ключей и записей */
 function stable(v){if(Array.isArray(v))return '['+v.map(stable).join(',')+']';if(v&&typeof v==='object')return '{'+Object.keys(v).sort().filter(function(k){return v[k]!==undefined}).map(function(k){return JSON.stringify(k)+':'+stable(v[k])}).join(',')+'}';return JSON.stringify(v===undefined?null:v)}
 function canon(p){var q={};Object.keys(p).forEach(function(k){q[k]=p[k]});['tx','cats','goals','inbox'].forEach(function(k){q[k]=(p[k]||[]).slice().sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0})});['apSeen','rcSeen'].forEach(function(k){q[k]=(p[k]||[]).slice().sort()});return stable(q)}
@@ -1612,6 +1644,7 @@ function syMerge(L,R){
   Object.keys(lm).concat(Object.keys(rm)).forEach(function(k){mt[k]=Math.max(lm[k]||0,rm[k]||0)});M.mt=mt;
   var rNew=function(k){return (rm[k]||0)>(lm[k]||0)};
   if(rNew('limit'))M.limit=R.limit;
+  if(rNew('pg'))M.pg=R.pg;
   ['zero','mcat','mname'].forEach(function(k){var a=L[k]||{},b=R[k]||{},o={};if(rNew(k)){Object.keys(a).forEach(function(x){o[x]=a[x]});Object.keys(b).forEach(function(x){o[x]=b[x]})}else{Object.keys(b).forEach(function(x){o[x]=b[x]});Object.keys(a).forEach(function(x){o[x]=a[x]})}M[k]=o});
   if(rNew('apc')&&R.apc&&R.apc.url){M.ap={};Object.keys(L.ap||{}).forEach(function(x){M.ap[x]=L.ap[x]});M.ap.url=R.apc.url;M.ap.key=R.apc.key}
   ['apSeen','rcSeen'].forEach(function(k){var s={},o=[];(L[k]||[]).concat(R[k]||[]).forEach(function(x){if(!s[x]){s[x]=1;o.push(x)}});M[k]=o.slice(-500)});
@@ -1890,6 +1923,7 @@ function viewLim(){var h=subTop('Лимит');
 }
 function viewSettings(){
   if(UI.setView==='cats')return viewCats();
+  if(UI.setView==='pgs')return viewPgSet();
   if(UI.setView==='lim')return viewLim();
   if(UI.setView==='nx')return viewNX();
   if(UI.setView==='res')return viewReserve();
@@ -1913,6 +1947,7 @@ function viewSettings(){
   h+=navRow('open-lim','Лимит',lp?range(lp)+' · '+fmt(lp.limit)+' сум':'Не настроен');
   var RS=reserve();
   h+=navRow('open-cats','Категории','В лимите '+inL+' из '+ex.length+' категорий расходов');
+  h+=navRow('open-pgs','Вкладки расходов','Ежедневные '+pgList('d').length+' · еженедельные '+pgList('w').length+' · ежемесячные '+pgList('m').length);
   h+=navRow('open-res','Запас и цели',fmt(RS.total)+' сум'+(RS.inv>0?' · в инвестициях '+fmt(RS.inv):'')+(D.goals.length?' · целей: '+D.goals.length:''));
   h+=navRow('open-ap','Apple Pay и чеки',apStatus());
   h+=navRow('open-sync','Синхронизация',syStatus());
@@ -2420,6 +2455,17 @@ var A={
   'sshop-back':function(){UI.sShop=null},
   'go-res':function(){UI.tab='settings';UI.setView='res';UI.sShop=null;window.scrollTo(0,0)},
   'open-cats':function(){UI.setView='cats';window.scrollTo(0,0)},
+  'open-pgs':function(){UI.setView='pgs';UI.pgOpen=null;UI.pgAddT=null;window.scrollTo(0,0)},
+  'pgs-back':function(){UI.setView=null},
+  'pgs-open':function(el){var id=el.dataset.id;if(!id)return;UI.pgOpen=UI.pgOpen===id?null:id},
+  'pgs-addopen':function(el){UI.pgAddT=el.dataset.val;UI.pgOpen=null},
+  'pgs-mv':function(el){pgMat();var id=el.dataset.id,t=el.dataset.val,f=pgWhere(id);if(!f||f===t)return;D.pg[f]=D.pg[f].filter(function(x){return x!==id});D.pg[t].push(id);persist();toast('Перенесено: '+PG[t].t.toLowerCase())},
+  'pgs-up':function(el){pgMat();var id=el.dataset.id,k=pgWhere(id),a=D.pg[k],i=a.indexOf(id);if(i>0){a.splice(i,1);a.splice(i-1,0,id);persist()}},
+  'pgs-down':function(el){pgMat();var id=el.dataset.id,k=pgWhere(id),a=D.pg[k],i=a.indexOf(id);if(i>=0&&i<a.length-1){a.splice(i,1);a.splice(i+1,0,id);persist()}},
+  'pgs-rm':function(el){pgMat();var id=el.dataset.id,k=pgWhere(id);if(!k)return;D.pg[k]=D.pg[k].filter(function(x){return x!==id});UI.pgOpen=null;persist();toast('Убрано из вкладки. Категория и операции остались')},
+  'pgs-add':function(el){pgMat();var id=el.dataset.id,k=el.dataset.val;if(!pgWhere(id))D.pg[k].push(id);UI.pgAddT=null;persist()},
+  'pgs-create':function(el){var n=String(UI.d['pgs-new']||'').trim();if(!n){toast('Введите название');return}pgMat();var k=el.dataset.val,c=pgCat(n);if(!c)c=pgNewCat(n);else if(c.archived)c.archived=false;if(!pgWhere(c.id))D.pg[k].push(c.id);delete UI.d['pgs-new'];UI.pgAddT=null;rebuild();persist();toast('Добавлено: '+splitName(c.name).label)},
+  'pgs-reset':function(){delete D.pg;UI.pgOpen=null;UI.pgAddT=null;persist();toast('Вкладки как по умолчанию')},
   'cats-back':function(){UI.setView=null},
   'pin-on':function(){UI.lock={mode:'new',step:1,setup:true,buf:''}},
   'pin-change':function(){confirmPin('Введи текущий пароль',function(){UI.lock={mode:'new',step:1,buf:''}})},
