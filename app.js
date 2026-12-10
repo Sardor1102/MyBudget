@@ -707,29 +707,28 @@ function pgTitle(k,r){
 }
 /* категории вкладки: из D.pg (настраиваются в «Настройках»), иначе — по умолчанию по названиям */
 function pgList(k){
-  if(D.pg&&D.pg[k])return D.pg[k].map(function(id){return C.cat[id]}).filter(function(c){return c&&c.type==='exp'&&!c.parent}).map(function(c){return{n:splitName(c.name).label,c:c}});
-  return PG[k].cats.map(function(n){return{n:n,c:pgCat(n)}});
+  var l=D.pg&&D.pg[k]?D.pg[k].map(function(id){return C.cat[id]}):PG[k].cats.map(pgCat);
+  return l.filter(function(c){return c&&c.type==='exp'&&!c.parent&&!c.archived}).map(function(c){return{n:splitName(c.name).label,c:c}});
 }
-function pgNewCat(name){var c={id:newId(),name:name,type:'exp',parent:null,order:tops('exp',true).length+1,archived:false,nl:false};D.cats.push(c);return c}
-/* перед первой правкой: превратить список по умолчанию в D.pg (недостающие категории создаются) */
-function pgMat(){if(D.pg)return;var o={};['d','w','m'].forEach(function(k){o[k]=PG[k].cats.map(function(n){var c=pgCat(n);if(!c)c=pgNewCat(n);else if(c.archived)c.archived=false;return c.id})});D.pg=o;rebuild()}
+/* перед первой правкой: превратить список по умолчанию в D.pg (только существующие категории из «Категорий») */
+function pgMat(){if(D.pg)return;var o={};['d','w','m'].forEach(function(k){o[k]=pgList(k).map(function(x){return x.c.id})});D.pg=o}
 function pgWhere(id){var r=null;['d','w','m'].forEach(function(k){if(D.pg[k].indexOf(id)>=0)r=k});return r}
 function viewPgSet(){
   var h='<div class="topbar" style="justify-content:flex-start"><button class="icon solid" data-act="pgs-back" aria-label="Назад">'+I.back+'</button><h1 style="margin-top:4px;font-size:26px">Вкладки расходов</h1></div>';
-  h+='<p class="small" style="margin:0 4px 12px">Какие категории показываются во вкладках «Ежедневные», «Еженедельные» и «Ежемесячные» на странице «Расходы». Нажмите на категорию, чтобы перенести, поднять, переименовать или убрать её.</p>';
+  h+='<p class="small" style="margin:0 4px 12px">Какие категории показываются во вкладках «Ежедневные», «Еженедельные» и «Ежемесячные» на странице «Расходы». Список берётся из «Настройки → Категории»: здесь можно выбрать только существующие категории расходов. Новые создаются, переименовываются и скрываются там. Нажмите на категорию, чтобы перенести, поднять или убрать её из вкладки.</p>';
   var used={};['d','w','m'].forEach(function(k){pgList(k).forEach(function(x){if(x.c)used[x.c.id]=1})});
   ['d','w','m'].forEach(function(k){var l=pgList(k);
     h+='<div class="label" style="margin:14px 4px 6px">'+PG[k].t+'</div><div class="card pgset" style="padding:6px 16px">';
     if(!l.length)h+='<div class="small" style="padding:12px 0">Пока пусто</div>';
     l.forEach(function(x,i){var id=x.c?x.c.id:'',open=id&&UI.pgOpen===id;
-      h+='<div class="crow" data-act="pgs-open" data-id="'+id+'" style="cursor:pointer">'+catBadge(x.c||{name:x.n})+'<div class="cnm">'+esc(x.n)+(x.c&&x.c.archived?' <span class="small">скрыта</span>':'')+'</div>'+I.down+'</div>';
+      h+='<div class="crow" data-act="pgs-open" data-id="'+id+'" style="cursor:pointer">'+catBadge(x.c||{name:x.n})+'<div class="cnm">'+esc(x.n)+'</div>'+I.down+'</div>';
       if(open)h+='<div class="gctl" style="padding:4px 0 12px"><div class="seg">'+['d','w','m'].map(function(t){return seg('pgs-mv',t,t==='d'?'Ежедневные':t==='w'?'Еженедельные':'Ежемесячные',k,' data-id="'+id+'"')}).join('')+'</div>'+
-        '<div class="carry mt"><button class="btn sm ghost" data-act="pgs-up" data-id="'+id+'"'+(i===0?' disabled':'')+'>Выше</button><button class="btn sm ghost" data-act="pgs-down" data-id="'+id+'"'+(i===l.length-1?' disabled':'')+'>Ниже</button><button class="btn sm ghost" data-act="cat-edit" data-id="'+id+'">Переименовать</button><button class="btn sm ghost danger" data-act="pgs-rm" data-id="'+id+'">Убрать</button></div></div>';
+        '<div class="carry mt"><button class="btn sm ghost" data-act="pgs-up" data-id="'+id+'"'+(i===0?' disabled':'')+'>Выше</button><button class="btn sm ghost" data-act="pgs-down" data-id="'+id+'"'+(i===l.length-1?' disabled':'')+'>Ниже</button><button class="btn sm ghost" data-act="cat-edit" data-id="'+id+'">Открыть в категориях</button><button class="btn sm ghost danger" data-act="pgs-rm" data-id="'+id+'">Убрать</button></div></div>';
     });
     if(UI.pgAddT===k){
       var av=tops('exp').filter(function(c){return !used[c.id]&&!c.nx});
-      h+='<div class="gctl" style="padding:10px 0 12px;border-top:1px solid var(--line)">'+(av.length?'<div class="small" style="margin-bottom:8px">Выберите категорию:</div><div class="chips">'+av.map(function(c){return '<button class="chip" data-act="pgs-add" data-val="'+k+'" data-id="'+c.id+'">'+esc(splitName(c.name).label)+'</button>'}).join('')+'</div>':'')+
-        '<div class="carry mt"><input class="in" style="flex:1;width:auto" data-k="pgs-new" placeholder="Новая категория" value="'+esc(draft('pgs-new',''))+'" autocomplete="off"><button class="btn sm" data-act="pgs-create" data-val="'+k+'">Создать</button></div></div>';
+      h+='<div class="gctl" style="padding:10px 0 12px;border-top:1px solid var(--line)">'+(av.length?'<div class="small" style="margin-bottom:8px">Выберите категорию из «Категорий»:</div><div class="chips">'+av.map(function(c){return '<button class="chip" data-act="pgs-add" data-val="'+k+'" data-id="'+c.id+'">'+esc(splitName(c.name).label)+'</button>'}).join('')+'</div>':'<div class="small">Все категории расходов уже во вкладках.</div>')+
+        '<div class="carry mt"><button class="btn sm ghost" data-act="pgs-cats">Создать категорию в «Категориях»</button><button class="btn sm ghost" data-act="pgs-addopen" data-val="">Отмена</button></div></div>';
     }else h+='<button class="btn ghost block" style="margin:8px 0 10px" data-act="pgs-addopen" data-val="'+k+'">+ Добавить категорию</button>';
     h+='</div>';
   });
@@ -746,9 +745,9 @@ function viewPer(){
   cats.forEach(function(x){tot+=pgSum(x.c,r);ptot+=pgSum(x.c,pr)});
   var per=k==='d'?'день':k==='w'?'неделю':'месяц',prev=k==='d'?'Прошлый день':k==='w'?'Прошлая неделя':'Прошлый месяц';
   h+='<div class="sumrow"><div><span>За '+per+'</span><b>'+fmt(tot)+'</b></div><div><span>'+prev+'</span><b>'+fmt(ptot)+'</b></div><div><span>Разница</span><b class="'+cls(ptot-tot)+'">'+fmtS(tot-ptot)+'</b></div></div>';
-  cats.forEach(function(x){var c=x.c,id=c?c.id:'n-'+pgNorm(x.n),key='pg-'+k+'-'+id;
-    h+='<div class="card pgc"><div class="pgh">'+(c?catBadge(c):catBadge({name:x.n}))+'<b class="pgn">'+esc(c?splitName(c.name).label:x.n)+'</b><b class="pgs">'+fmt(pgSum(c,r))+'</b></div>'+
-      '<div class="carry"><input class="in" data-k="'+key+'" data-money data-pg="'+esc(x.n)+'" inputmode="numeric" placeholder="Сумма" value="'+money(key)+'" autocomplete="off"><button class="btn sm" data-act="pg-add" data-val="'+esc(x.n)+'" data-key="'+key+'">Добавить</button></div></div>';
+  cats.forEach(function(x){var c=x.c,id=c.id,key='pg-'+k+'-'+id;
+    h+='<div class="card pgc"><div class="pgh">'+catBadge(c)+'<b class="pgn">'+esc(x.n)+'</b><b class="pgs">'+fmt(pgSum(c,r))+'</b></div>'+
+      '<div class="carry"><input class="in" data-k="'+key+'" data-money data-pg="'+id+'" inputmode="numeric" placeholder="Сумма" value="'+money(key)+'" autocomplete="off"><button class="btn sm" data-act="pg-add" data-val="'+id+'" data-key="'+key+'">Добавить</button></div></div>';
   });
   if(!cats.length)h+='<div class="empty">Во вкладке нет категорий. Добавьте их: «Настройки → Вкладки расходов».</div>';
   var ids={};cats.forEach(function(x){if(x.c)ids[x.c.id]=1});
@@ -757,11 +756,10 @@ function viewPer(){
   if(ds.length){h+='<div class="label" style="margin:18px 4px 6px">Записи · нажмите, чтобы исправить или удалить</div>';ds.forEach(function(d){h+=dayGroup(d,by[d].sort(function(p,q){return q.t-p.t}))})}
   return wrap(h);
 }
-function pgAdd(name,key){
+function pgAdd(id,key){
   var a=+digits(UI.d[key]);if(!(a>0)){toast('Введи сумму');return false}
-  var c=pgCat(name);
-  if(!c)c=pgNewCat(name);
-  else if(c.archived)c.archived=false;
+  var c=C.cat[id];
+  if(!c||c.archived){toast('Нет такой категории в «Категориях»');return false}
   var r=pgRange(UI.pgT,UI.pgA),t=today(),d=UI.pgT==='d'?r.from:(t>=r.from&&t<=r.to?t:r.to);
   D.tx.push({id:newId(),type:'exp',date:d,amount:a,cat:c.id,note:'',memo:'',t:d===t?Date.now():U(d)+12*36e5});
   delete UI.d[key];rebuild();persist();toast('Добавлено '+fmt(a)+' · '+splitName(c.name).label);
@@ -2458,13 +2456,13 @@ var A={
   'open-pgs':function(){UI.setView='pgs';UI.pgOpen=null;UI.pgAddT=null;window.scrollTo(0,0)},
   'pgs-back':function(){UI.setView=null},
   'pgs-open':function(el){var id=el.dataset.id;if(!id)return;UI.pgOpen=UI.pgOpen===id?null:id},
-  'pgs-addopen':function(el){UI.pgAddT=el.dataset.val;UI.pgOpen=null},
+  'pgs-addopen':function(el){UI.pgAddT=el.dataset.val||null;UI.pgOpen=null},
   'pgs-mv':function(el){pgMat();var id=el.dataset.id,t=el.dataset.val,f=pgWhere(id);if(!f||f===t)return;D.pg[f]=D.pg[f].filter(function(x){return x!==id});D.pg[t].push(id);persist();toast('Перенесено: '+PG[t].t.toLowerCase())},
   'pgs-up':function(el){pgMat();var id=el.dataset.id,k=pgWhere(id),a=D.pg[k],i=a.indexOf(id);if(i>0){a.splice(i,1);a.splice(i-1,0,id);persist()}},
   'pgs-down':function(el){pgMat();var id=el.dataset.id,k=pgWhere(id),a=D.pg[k],i=a.indexOf(id);if(i>=0&&i<a.length-1){a.splice(i,1);a.splice(i+1,0,id);persist()}},
   'pgs-rm':function(el){pgMat();var id=el.dataset.id,k=pgWhere(id);if(!k)return;D.pg[k]=D.pg[k].filter(function(x){return x!==id});UI.pgOpen=null;persist();toast('Убрано из вкладки. Категория и операции остались')},
   'pgs-add':function(el){pgMat();var id=el.dataset.id,k=el.dataset.val;if(!pgWhere(id))D.pg[k].push(id);UI.pgAddT=null;persist()},
-  'pgs-create':function(el){var n=String(UI.d['pgs-new']||'').trim();if(!n){toast('Введите название');return}pgMat();var k=el.dataset.val,c=pgCat(n);if(!c)c=pgNewCat(n);else if(c.archived)c.archived=false;if(!pgWhere(c.id))D.pg[k].push(c.id);delete UI.d['pgs-new'];UI.pgAddT=null;rebuild();persist();toast('Добавлено: '+splitName(c.name).label)},
+  'pgs-cats':function(){UI.setView='cats';UI.catType='exp';UI.pgAddT=null;window.scrollTo(0,0)},
   'pgs-reset':function(){delete D.pg;UI.pgOpen=null;UI.pgAddT=null;persist();toast('Вкладки как по умолчанию')},
   'cats-back':function(){UI.setView=null},
   'pin-on':function(){UI.lock={mode:'new',step:1,setup:true,buf:''}},
