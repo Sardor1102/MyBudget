@@ -1,10 +1,12 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.7'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.8'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
-var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
+var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
+/* Android (версия 17.8): Apple Pay и команд iPhone нет — тот же сервер нужен для синхронизации, уведомлений и чеков */
+var AP_T=ANDROID?'Сервер и чеки':'Apple Pay и чеки',AP_SAME=ANDROID?'':' — тот же, что для Apple Pay';
 function deskCheck(){var d=!!(window.matchMedia&&matchMedia('(min-width:1024px)').matches);if(d===DESK)return;DESK=d;document.documentElement.classList.toggle('desk',d);if(typeof UI!=='undefined'&&UI.loaded)render()}
 function DEV(){return DESK||!TOUCH?'этом устройстве':'этом телефоне'}
 function vcmp(a,b){a=String(a).split('.');b=String(b).split('.');for(var i=0;i<Math.max(a.length,b.length);i++){var x=+(a[i]||0),y=+(b[i]||0);if(x!==y)return x-y}return a.length-b.length}
@@ -242,7 +244,7 @@ function apSync(force){
 }
 
 /* ================= password & Face ID ================= */
-var BIO=/Windows/.test(navigator.userAgent)?'Windows Hello':/Macintosh/.test(navigator.userAgent)&&!('ontouchend' in document)?'Touch ID':'Face ID';
+var BIO=ANDROID?'Отпечаток':/Windows/.test(navigator.userAgent)?'Windows Hello':/Macintosh/.test(navigator.userAgent)&&!('ontouchend' in document)?'Touch ID':'Face ID';
 /* stored apart from D (key 'sec'): not in backups, survives «Удалить все данные» */
 var SEC={},LOCK_MS=4*60*1000;
 function b64(buf){var u=new Uint8Array(buf),s='';for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)}
@@ -488,7 +490,7 @@ function puOK(){return 'serviceWorker' in navigator&&'PushManager' in window&&'N
 function puDef(){if(PU.daily==null){PU.daily=true;PU.dh=21;PU.weekly=true;PU.wd=6;PU.wh=20}}
 function hh(h){return pad(h)+':00'}
 function puStatus(){
-  if(!apBase())return 'Нужен подключённый сервер (Apple Pay)';
+  if(!apBase())return 'Нужен подключённый сервер'+(ANDROID?'':' (Apple Pay)');
   if(!puOK())return TOUCH&&!isStandalone()?'Работают в приложении с экрана «Домой»':'Браузер не поддерживает';
   if(PU.lost)return '<span class="neg">Отключились — включите снова</span>';
   if(!PU.on)return 'Выключены';
@@ -566,13 +568,13 @@ function puOpen(search){
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(e){if(e.data&&e.data.open&&D){try{puOpen(new URL(e.data.open).search)}catch(x){}render();window.scrollTo(0,0)}});
 function viewNotif(){
   var h=subTop('Уведомления');
-  if(!apBase())return wrap(h+'<div class="card"><p class="small" style="margin-top:0">Уведомления присылает ваш сервер — тот же, что для Apple Pay. Сначала подключите его.</p><button class="btn block mt" data-act="open-ap">Открыть Apple Pay</button></div>');
-  if(!puOK())return wrap(h+'<div class="card"><p class="small" style="margin-top:0">'+(TOUCH&&!isStandalone()?'На iPhone уведомления работают только у приложения на экране «Домой» (iOS 16.4 и новее): Safari → «Поделиться» → «На экран „Домой“», затем откройте приложение с иконки и включите уведомления здесь.':'Этот браузер не поддерживает уведомления. Откройте приложение в Chrome.')+'</p></div>');
-  var err=PU.err==='denied'?'Уведомления запрещены. '+(TOUCH?'iPhone: «Настройки» → «Уведомления» → «Мой бюджет» → «Допуск уведомлений».':'Разрешите их значком замка слева в адресной строке.'):
-    PU.err==='old'?'На сервере старый код — обновите его (Apple Pay и чеки → «Скопировать код сервера»).':PU.err==='lost'?'Подписка пропала — выключите и включите уведомления.':PU.err;
+  if(!apBase())return wrap(h+'<div class="card"><p class="small" style="margin-top:0">Уведомления присылает ваш сервер Cloudflare'+AP_SAME+'. Сначала подключите его.</p><button class="btn block mt" data-act="open-ap">Открыть «'+AP_T+'»</button></div>');
+  if(!puOK())return wrap(h+'<div class="card"><p class="small" style="margin-top:0">'+(ANDROID?'Этот браузер не поддерживает уведомления. Откройте приложение в Chrome.':TOUCH&&!isStandalone()?'На iPhone уведомления работают только у приложения на экране «Домой» (iOS 16.4 и новее): Safari → «Поделиться» → «На экран „Домой“», затем откройте приложение с иконки и включите уведомления здесь.':'Этот браузер не поддерживает уведомления. Откройте приложение в Chrome.')+'</p></div>');
+  var err=PU.err==='denied'?'Уведомления запрещены. '+(ANDROID?'Android: долгое нажатие на иконку «Бюджет» → «О приложении» → «Уведомления» → включите. В браузере — значок слева в адресной строке → «Разрешения».':TOUCH?'iPhone: «Настройки» → «Уведомления» → «Мой бюджет» → «Допуск уведомлений».':'Разрешите их значком замка слева в адресной строке.'):
+    PU.err==='old'?'На сервере старый код — обновите его ('+AP_T+' → «Скопировать код сервера»).':PU.err==='lost'?'Подписка пропала — выключите и включите уведомления.':PU.err;
   if(!PU.on){
     h+='<div class="card"><p class="small" style="margin-top:0"><b>Итог дня</b> — сколько потрачено, лимит, сколько можно завтра. Если день не внесён — напоминание.</p><p class="small"><b>Отчёт за неделю</b> — расходы и сравнение с прошлой неделей, дни в лимите, остатки. Нажатие открывает полный отчёт.</p>'+
-      (PU.lost?'<p class="small neg">Уведомления отключились (iPhone сбросил подписку или их запретили). Включите снова.</p>':'')+
+      (PU.lost?'<p class="small neg">Уведомления отключились ('+(ANDROID?'телефон':'iPhone')+' сбросил подписку или их запретили). Включите снова.</p>':'')+
       (err?'<p class="small neg">'+esc(err)+'</p>':'')+
       '<button class="btn block mt" data-act="pu-on"'+(PU.busy?' disabled':'')+'>'+(PU.busy?'Подключаю…':'Включить уведомления')+'</button></div>';
   }else{
@@ -647,7 +649,7 @@ function dayGroup(date,list){
 /* ================= welcome ================= */
 function viewWelcome(){
   var h='<h1>Мой бюджет</h1><p class="sub">Доходы, расходы и дневной лимит — в одном приложении. Данные хранятся только на '+DEV()+'.</p>';
-  h+='<div class="card"><h3>Перенести из «Умного счёта»</h3><p class="small">В «Умном счёте» сделай резервную копию и сохрани файл (.mmbak) в «Файлы». Потом выбери его здесь — перенесутся все операции и категории.</p>'+
+  h+='<div class="card"><h3>Перенести из «Умного счёта»</h3><p class="small">В «Умном счёте» сделай резервную копию и сохрани файл (.mmbak) в '+(ANDROID?'память телефона':'«Файлы»')+'. Потом выбери его здесь — перенесутся все операции и категории.</p>'+
     '<label class="btn block mt2 filebtn">Выбрать файл .mmbak<input type="file" data-file="mm" hidden></label>'+pendingBox()+'</div>';
   h+='<div class="card"><label class="btn ghost block filebtn">Восстановить из резервной копии<input type="file" accept="application/json,.json,text/plain" data-file="backup" hidden></label>'+
     '<button class="btn ghost block mt" data-act="start-empty">Начать с нуля</button></div>';
@@ -888,7 +890,7 @@ function viewLimitSetup(){
 }
 function backupNag(){
   if(!D.tx.length)return '';var lb=D.lastBackup;if(lb&&diff(lb,today())<14)return '';
-  return '<div class="card warn"><div class="wt">'+(lb?'Копия не сохранялась '+diff(lb,today())+' '+plural(diff(lb,today()),'день','дня','дней'):'Резервная копия ещё не сохранялась')+'</div><p class="small">Данные хранятся только на '+(TOUCH?'телефоне. Сохрани копию в «Файлы»':'этом компьютере. Сохрани копию в файл')+' — это 10 секунд.</p><button class="btn sm mt" data-act="export">Сохранить копию</button></div>';
+  return '<div class="card warn"><div class="wt">'+(lb?'Копия не сохранялась '+diff(lb,today())+' '+plural(diff(lb,today()),'день','дня','дней'):'Резервная копия ещё не сохранялась')+'</div><p class="small">Данные хранятся только на '+(ANDROID?'телефоне. Сохрани копию в «Загрузки»':TOUCH?'телефоне. Сохрани копию в «Файлы»':'этом компьютере. Сохрани копию в файл')+' — это 10 секунд.</p><button class="btn sm mt" data-act="export">Сохранить копию</button></div>';
 }
 function viewLimitToday(all){
   var t=today(),loc=locate(all,t);
@@ -1698,7 +1700,7 @@ function syStatus(){if(!SY||!SY.ek)return 'Выключена — телефон
 function viewSync(){
   var h=subTop('Синхронизация'),on=SY&&SY.ek;
   h+='<div class="card"><p class="small" style="margin-top:0">Одни и те же данные на телефоне и компьютере. Изменения с обоих устройств объединяются: добавленное на одном появляется на другом, удалённое — удаляется. Если одну операцию изменили на двух устройствах, остаётся последняя правка.</p>'+
-    '<p class="small">Данные хранятся на вашем сервере Cloudflare (том же, что для Apple Pay) <b>в зашифрованном виде</b>: ключ шифрования есть только на ваших устройствах, сервер и Cloudflare прочитать данные не могут. Пароль приложения у каждого устройства свой.</p></div>';
+    '<p class="small">Данные хранятся на вашем сервере Cloudflare ('+(ANDROID?'вашем':'том же, что для Apple Pay')+') <b>в зашифрованном виде</b>: ключ шифрования есть только на ваших устройствах, сервер и Cloudflare прочитать данные не могут. Пароль приложения у каждого устройства свой.</p></div>';
   if(on){
     if(SY.err==='old')h+='<div class="card warn"><div class="wt">Сервер нужно обновить</div><p class="small">На сервере старая версия кода — в ней нет синхронизации. Один раз: «Скопировать код сервера» → dash.cloudflare.com → Workers → ваш сервер → «Edit code» → выделить всё и вставить → «Deploy».</p><button class="btn sm mt" data-act="ap-code">Скопировать код сервера</button></div>';
     if(SY.err==='wrongkey')h+='<div class="card warn"><div class="wt">На сервере данные с другим кодом</div><p class="small">Их зашифровали другим кодом подключения. Подключите это устройство кодом с того устройства, где синхронизация включена первой, или начните заново — тогда данные на сервере заменятся данными этого устройства.</p><button class="btn sm mt" data-act="sy-over">'+(UI.syOverArm?'Точно заменить?':'Начать заново с этого устройства')+'</button></div>';
@@ -1709,7 +1711,7 @@ function viewSync(){
     h+='<button class="btn ghost block danger" data-act="sy-off">'+(UI.syOffArm?'Точно выключить? Нажмите ещё раз':'Выключить на этом устройстве')+'</button><p class="small" style="margin:6px 4px">Данные на этом устройстве останутся, просто перестанут обмениваться.</p>';
     return wrap(h);
   }
-  h+='<div class="card"><h3>Первое устройство</h3>'+(apBase()?'<p class="small">Включите здесь, если это устройство — главное (обычно телефон с подключённым Apple Pay). Его данные станут основой.</p><button class="btn block mt" data-act="sy-start">Включить синхронизацию</button>':'<p class="small">Нужен ваш сервер Cloudflare — тот же, что для Apple Pay. Сначала подключите его: «Настройки → Apple Pay и чеки».</p><button class="btn ghost block mt" data-act="open-ap">Открыть «Apple Pay и чеки»</button>')+'</div>';
+  h+='<div class="card"><h3>Первое устройство</h3>'+(apBase()?'<p class="small">Включите здесь, если это устройство — главное (обычно телефон с подключённым Apple Pay). Его данные станут основой.</p><button class="btn block mt" data-act="sy-start">Включить синхронизацию</button>':'<p class="small">Нужен ваш сервер Cloudflare'+AP_SAME+'. Сначала подключите его: «Настройки → '+AP_T+'».</p><button class="btn ghost block mt" data-act="open-ap">Открыть «'+AP_T+'»</button>')+'</div>';
   h+='<div class="card"><h3>Подключить по коду</h3><p class="small">Если синхронизация уже включена на другом устройстве: там «Показать код» → «Скопировать», здесь вставьте. Данные этого устройства объединятся с данными того.</p>'+
     '<textarea class="in wide mt" data-k="sycode" rows="3" placeholder="BDG1:…" autocomplete="off" spellcheck="false">'+esc(draft('sycode',''))+'</textarea><button class="btn block mt" data-act="sy-join">Подключить</button></div>';
   return wrap(h);
@@ -1836,20 +1838,21 @@ function limitCard(){
     '<button class="btn block mt2" data-act="lim-save">Сохранить</button><p class="small">Лимит на день и остатки пересчитаются за весь текущий период.</p></div>';
 }
 function viewAp(){
-  var ap=D.ap,h=subTop('Apple Pay и чеки');
-  h+='<div class="card"><p class="small" style="margin-top:0">Оплаты телефоном сами попадают в расходы: команда iPhone отправляет их на твой сервер Cloudflare, приложение забирает при открытии. Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».</p>'+
+  var ap=D.ap,h=subTop(AP_T);
+  h+='<div class="card"><p class="small" style="margin-top:0">'+(ANDROID?'Ваш сервер Cloudflare нужен для синхронизации с компьютером и уведомлений. Автоматической записи оплат, как Apple Pay на iPhone, на Android нет — траты из чеков вносятся кнопкой «Чек» или через «Поделиться» → «Бюджет» (ниже). Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».':'Оплаты телефоном сами попадают в расходы: команда iPhone отправляет их на твой сервер Cloudflare, приложение забирает при открытии. Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».')+'</p>'+
     '<p class="small">Статус: '+apStatus()+'</p>'+
     '<div class="label mt">Адрес сервера</div><input class="in wide mt" data-k="ap-url" value="'+esc(draft('ap-url',ap.url||''))+'" placeholder="https://budget-pay.имя.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">'+
     '<div class="btnrow mt"><button class="btn sm" data-act="ap-save">Сохранить</button>'+(apBase()?'<button class="btn sm ghost" data-act="ap-sync">Проверить</button>':'')+'</div>'+
     '<div class="label mt2">Ключ доступа</div><div class="row" style="border:0"><code class="key">'+esc(ap.key)+'</code></div>'+
     '<div class="btnrow"><button class="btn sm ghost" data-act="ap-copy">Скопировать</button><button class="btn sm ghost'+(UI.apKeyArm?' danger':'')+'" data-act="ap-newkey">'+(UI.apKeyArm?'Точно заменить?':'Новый ключ')+'</button></div>'+
-    '<p class="small">Ключ вставляется в команду iPhone (заголовок X-Key). Никому его не показывай.</p></div>';
+    '<p class="small">'+(ANDROID?'Ключ защищает ваш сервер (заголовок X-Key).':'Ключ вставляется в команду iPhone (заголовок X-Key).')+' Никому его не показывай.</p></div>';
   h+=rcGuide();
   h+=apGuide();
   return wrap(h);
 }
 function rcGuide(){
   var open=UI.rcHelp!=null?UI.rcHelp:!D.rcSeen.length;
+  if(ANDROID)return rcGuideAndroid(open);
   var h='<div class="card guide"><button class="navrow gtoggle" data-act="rc-help"><span><b>Чеки Payme, Paynet и налоговые</b><span class="small">Команда «В бюджет» + кнопка «Чек» · ~2 минуты</span></span>'+(open?I.down:I.r)+'</button>';
   if(!open)return h+'</div>';
   function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
@@ -1864,14 +1867,27 @@ function rcGuide(){
     '</ol><p class="small">У Paynet и оплат через агрегаторы в чеке нет названия магазина — он запоминается по терминалу или ИНН, название можно вписать в «Заметку». Один и тот же чек дважды не запишется.</p>';
   return h+'</div>';
 }
+/* Android: команды «В бюджет» нет — текст чека приходит через «Поделиться» (share_target в манифесте) или из буфера */
+function rcGuideAndroid(open){
+  var h='<div class="card guide"><button class="navrow gtoggle" data-act="rc-help"><span><b>Чеки Payme, Paynet и налоговые</b><span class="small">«Поделиться» → «Бюджет» или кнопка «Чек»</span></span>'+(open?I.down:I.r)+'</button>';
+  if(!open)return h+'</div>';
+  function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
+  h+='<p class="small">Сумма, дата и магазин берутся из текста чека; знакомый магазин записывается сам, новый ждёт категорию. Интернет и сервер для этого не нужны.</p>';
+  h+='<ol class="steps">'+
+    st('Установите приложение',isStandalone()?'Уже установлено.':'«Настройки» → «Установка на телефон». Без установки «Бюджета» нет в меню «Поделиться».')+
+    st('Чек текстом','В Payme, Click, СМС банка или в браузере выделите текст чека → «Поделиться» → «Бюджет». Чек запишется сразу.')+
+    st('Чек скриншотом','Откройте скриншот → Google Объектив (Lens) → «Текст» → «Выбрать всё» → «Копировать». Потом в «Бюджете» → «Операции» → кнопка <b>«Чек»</b>.')+
+    '</ol><p class="small">Первый раз Chrome спросит разрешение на доступ к буферу обмена — разрешите. У Paynet и оплат через агрегаторы в чеке нет названия магазина — он запоминается по терминалу или ИНН, название можно вписать в «Заметку». Один и тот же чек дважды не запишется.</p>';
+  return h+'</div>';
+}
 function apGuide(){
   var open=UI.apHelp!=null?UI.apHelp:!apBase()||!D.ap.last,url=apBase(),add=url?url+'/add':'адрес сервера + /add';
-  var h='<div class="card guide"><button class="navrow gtoggle" data-act="ap-help"><span><b>Как подключить</b><span class="small">Сервер Cloudflare и команда iPhone (iOS 26) · ~15 минут</span></span>'+(open?I.down:I.r)+'</button>';
+  var h='<div class="card guide"><button class="navrow gtoggle" data-act="ap-help"><span><b>Как подключить</b><span class="small">'+(ANDROID?'Сервер Cloudflare · ~10 минут':'Сервер Cloudflare и команда iPhone (iOS 26) · ~15 минут')+'</span></span>'+(open?I.down:I.r)+'</button>';
   if(!open)return h+'</div>';
   function st(t,body){return '<li><b>'+t+'</b>'+(body?'<div>'+body+'</div>':'')+'</li>'}
-  h+='<p class="small">Нужно один раз. Сервер бесплатный: он принимает оплаты от iPhone и хранит их, пока приложение их не заберёт.</p>';
+  h+='<p class="small">'+(ANDROID?'Нужно один раз. Сервер бесплатный: через него работают синхронизация с компьютером и уведомления.':'Нужно один раз. Сервер бесплатный: он принимает оплаты от iPhone и хранит их, пока приложение их не заберёт.')+'</p>';
   h+='<div class="label mt2">Шаг 1. Сервер Cloudflare</div><ol class="steps">'+
-    st('Зарегистрируйся','<a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">dash.cloudflare.com</a> — бесплатный тариф, нужна только почта. Удобнее делать с компьютера, но в Safari тоже работает.')+
+    st('Зарегистрируйся','<a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">dash.cloudflare.com</a> — бесплатный тариф, нужна только почта. Удобнее делать с компьютера, но в '+(ANDROID?'Chrome':'Safari')+' тоже работает.')+
     st('Создай хранилище','Слева «Storage &amp; Databases» → «Workers KV» → «Create». Имя: <code>budget-queue</code>.')+
     st('Создай сервер','«Workers &amp; Pages» → «Create» → «Start with Hello World» → имя, например <code>budget-pay</code> → «Deploy».')+
     st('Вставь код сервера','<button class="btn sm ghost mt" data-act="ap-code">Скопировать код сервера</button><div class="mt">Затем «Edit code» → удали всё, что там есть → вставь → «Deploy».</div>')+
@@ -1879,6 +1895,7 @@ function apGuide(){
     st('Скопируй адрес сервера','Он на странице сервера, вида <code>https://budget-pay.имя.workers.dev</code>.')+
     st('Вставь адрес выше и нажми «Сохранить»','Сделай это сразу: сервер запоминает ключ первого подключившегося приложения и дальше принимает только его. Статус станет «Подключено».')+
     '</ol>';
+  if(ANDROID)return h+'</div>';
   h+='<div class="label mt2">Шаг 2. Команда на iPhone (iOS 26)</div><ol class="steps">'+
     st('Открой «Команды» → «Автоматизация» → «+»','Выбери «Транзакция».')+
     st('Настрой триггер','«Когда я касаюсь» — отметь свою карту. «Категории» и «Продавец» оставь «Любой». Включи «Запускать сразу», «Уведомлять при запуске» — выключи. → «Далее» → «Новая пустая автоматизация».')+
@@ -1902,7 +1919,7 @@ function viewPinSet(){
   h+='<div class="card"><div class="row" style="border:0;padding-top:0"><span>Пароль</span><b class="pos">Включён</b></div>'+
     '<button class="btn ghost block mt" data-act="pin-change">Изменить пароль</button>'+
     '<button class="btn ghost block mt" data-act="rec-change">Изменить пароль восстановления</button></div>';
-  if(fidAvail())h+='<div class="card"><div class="row" style="border:0;padding:0"><span>Вход по '+BIO+'<br><small>Пароль из 4 цифр останется запасным</small></span><button class="sw'+(SEC.fid?' on':'')+'" data-act="fid-toggle" aria-label="'+BIO+'"></button></div></div>';
+  if(fidAvail())h+='<div class="card"><div class="row" style="border:0;padding:0"><span>Вход по '+(ANDROID?'отпечатку':BIO)+'<br><small>Пароль из 4 цифр останется запасным</small></span><button class="sw'+(SEC.fid?' on':'')+'" data-act="fid-toggle" aria-label="'+BIO+'"></button></div></div>';
   h+='<button class="btn ghost block danger" data-act="pin-off">Выключить пароль</button>';
   return wrap(h);
 }
@@ -1911,7 +1928,7 @@ function viewImp(){var h=subTop('Импорт');
   return wrap(h);
 }
 function viewBak(){var h=subTop('Резервная копия');
-  h+='<div class="card"><p class="small">'+(TOUCH?'Данные хранятся только на этом телефоне. Если удалить иконку приложения, они пропадут — сохраняй копию в «Файлы» или iCloud Drive.':'Данные хранятся только в этом браузере на этом компьютере — отдельно от телефона. Если очистить данные сайта, они пропадут — сохраняй копию в файл. Перенести данные с телефона: сохраните копию там и восстановите её здесь.')+'</p><p class="small">'+(D.lastBackup?'Последняя копия: '+longDate(D.lastBackup):'Копию ещё не сохраняли.')+'</p>'+
+  h+='<div class="card"><p class="small">'+(ANDROID?'Данные хранятся только на этом телефоне. Если удалить приложение или очистить данные Chrome, они пропадут — сохраняй копию: файл попадёт в «Загрузки», его можно переложить на Google Диск.':TOUCH?'Данные хранятся только на этом телефоне. Если удалить иконку приложения, они пропадут — сохраняй копию в «Файлы» или iCloud Drive.':'Данные хранятся только в этом браузере на этом компьютере — отдельно от телефона. Если очистить данные сайта, они пропадут — сохраняй копию в файл. Перенести данные с телефона: сохраните копию там и восстановите её здесь.')+'</p><p class="small">'+(D.lastBackup?'Последняя копия: '+longDate(D.lastBackup):'Копию ещё не сохраняли.')+'</p>'+
     '<button class="btn block mt" data-act="export">Сохранить копию</button><label class="btn ghost block mt filebtn">Восстановить из файла<input type="file" accept="application/json,.json,text/plain" data-file="backup" hidden></label>'+(UI.pendingKind==='backup'?pendingBox():'')+'</div>';
   return wrap(h);
 }
@@ -1947,13 +1964,14 @@ function viewSettings(){
   h+=navRow('open-cats','Категории','В лимите '+inL+' из '+ex.length+' категорий расходов');
   h+=navRow('open-pgs','Вкладки расходов','Ежедневные '+pgList('d').length+' · еженедельные '+pgList('w').length+' · ежемесячные '+pgList('m').length);
   h+=navRow('open-res','Запас и цели',fmt(RS.total)+' сум'+(RS.inv>0?' · в инвестициях '+fmt(RS.inv):'')+(D.goals.length?' · целей: '+D.goals.length:''));
-  h+=navRow('open-ap','Apple Pay и чеки',apStatus());
+  h+=navRow('open-ap',AP_T,apStatus());
   h+=navRow('open-sync','Синхронизация',syStatus());
   h+=navRow('open-notif','Уведомления',puStatus());
-  h+=navRow('open-widget','Виджет',!apBase()?'Нужен подключённый Apple Pay':D.ap.ws?'Сводка обновлена '+hm(D.ap.ws):'Кольцо лимита и категории');
+  if(!ANDROID)h+=navRow('open-widget','Виджет',!apBase()?'Нужен подключённый Apple Pay':D.ap.ws?'Сводка обновлена '+hm(D.ap.ws):'Кольцо лимита и категории');
   h+=navRow('open-pin','Пароль',SEC.pin?'<span class="pos">Включён</span>'+(SEC.fid?' · '+BIO:''):'Выключен');
-  if(!isStandalone()){if(UI.pwa)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">Приложение откроется в своём окне, с иконкой в меню «Пуск» и на панели задач. Работает без интернета.</p><button class="btn mt" data-act="pwa-install">Установить</button></div>';
+  if(!isStandalone()){if(UI.pwa)h+='<div class="card"><h3>Установка на '+(TOUCH?'телефон':'компьютер')+'</h3><p class="small">'+(TOUCH?'Иконка появится на главном экране, приложение откроется без адресной строки и будет в меню «Поделиться» для чеков.':'Приложение откроется в своём окне, с иконкой в меню «Пуск» и на панели задач.')+' Работает без интернета.</p><button class="btn mt" data-act="pwa-install">Установить</button></div>';
     else if(!TOUCH)h+='<div class="card"><h3>Установка на компьютер</h3><p class="small">В Chrome: значок установки справа в адресной строке или меню ⋮ → «Трансляция, сохранение и отправка» → «Установить страницу как приложение». Работает без интернета.</p></div>';
+    else if(ANDROID)h+='<div class="card"><h3>Установка на телефон</h3><p class="small">В Chrome: меню ⋮ → «Добавить на главный экран» → «Установить». Дальше запускай с иконки — работает без интернета, а «Бюджет» появится в меню «Поделиться» для чеков.</p></div>';
     else h+='<div class="card"><h3>Установка на iPhone</h3><p class="small">Открой страницу в Safari → «Поделиться» → «На экран „Домой“». Дальше запускай с иконки — работает без интернета.</p></div>'}
   h+=navRow('open-imp','Импорт из «Умного счёта»',D.importedAt?'Последний импорт: '+shortDate(D.importedAt):'Перенести операции из файла .mmbak');
   h+=navRow('open-trim','Удалить старые операции','Оставить данные только с нужной даты');
@@ -2152,9 +2170,9 @@ function exportBackup(){
   var t=today(),txt=JSON.stringify({app:'budget',v:2,exported:new Date().toISOString(),data:D}),name='budget-'+t+'.json';
   var mark=function(){D.lastBackup=t;persist();render()};
   var file=null;try{file=new File([txt],name,{type:'application/json'})}catch(e){}
-  if(file&&TOUCH&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'Мой бюджет — копия'}).then(function(){mark();toast('Копия сохранена')},function(e){if(e&&e.name!=='AbortError')dl()})}
+  if(file&&TOUCH&&!ANDROID&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:'Мой бюджет — копия'}).then(function(){mark();toast('Копия сохранена')},function(e){if(e&&e.name!=='AbortError')dl()})}
   else dl();
-  function dl(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);mark()}
+  function dl(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);mark();if(ANDROID)toast('Копия сохранена в «Загрузки»')}
 }
 /* ================= одинаковые категории (версия 17.4) ================= */
 /* Дубли появлялись, когда на одном устройстве были стандартные категории («Начать с нуля», случайные id), а на другом — свои,
@@ -2198,7 +2216,7 @@ function render(){
     html+=tabbar();
   }
   app.setAttribute('data-view',UI.loaded&&D&&!D.cats.length?'welcome':UI.tab+((UI.tab==='settings'&&UI.setView)||(UI.tab==='stats'&&(UI.sCat||UI.sShop))||UI.report?'-sub':''));
-  app.innerHTML=html;renderOv();renderLock();if(UI.fabWant)fabTry();
+  app.innerHTML=html;renderOv();renderLock();if(UI.fabWant)fabTry();hgArm();
   if(k){var el=app.querySelector('[data-k="'+k+'"]');if(el){try{el.focus({preventScroll:true});var n=el.value.length;el.setSelectionRange(n,n)}catch(e){}}}
 }
 function renderOv(){
@@ -2206,7 +2224,7 @@ function renderOv(){
   var key=UI.editor?'ed':UI.catEdit?'cat':UI.sheet?'sheet':'';
   ov.className=key&&key!==UI.ovKey?'anim':'';UI.ovKey=key;
   ov.innerHTML=UI.editor?viewEditor():UI.catEdit?viewCatEdit():UI.sheet?viewDaySheet():'';
-  document.body.style.overflow=UI.editor||UI.catEdit||UI.sheet?'hidden':'';
+  document.body.style.overflow=UI.editor||UI.catEdit||UI.sheet?'hidden':'';hgArm();
   if(k){var el=ov.querySelector('[data-k="'+k+'"],[data-e="'+k+'"]');if(el&&el.type!=='date'&&el.type!=='time'){try{el.focus({preventScroll:true})}catch(e){}}}
 }
 var tt;function toast(m){toastEl.textContent=m;toastEl.classList.add('show');clearTimeout(tt);tt=setTimeout(function(){toastEl.classList.remove('show')},2200)}
@@ -2281,7 +2299,7 @@ var A={
   'paste-rc':function(){fabHide();
     if(!navigator.clipboard||!navigator.clipboard.readText){toast('Буфер недоступен в этом браузере');return}
     navigator.clipboard.readText().then(function(txt){
-      txt=String(txt||'');if(txt.trim().length<10){toast('В буфере нет чека — сначала «Поделиться» → «В бюджет»');return}
+      txt=String(txt||'');if(txt.trim().length<10){toast(ANDROID?'В буфере нет чека — сначала скопируйте его текст':'В буфере нет чека — сначала «Поделиться» → «В бюджет»');return}
       var st=ingestReceipt(txt.slice(0,6000),Date.now());
       if(st==='none'){toast('В буфере не похоже на чек');return}
       if(st==='dup'){toast('Этот чек уже записан');return}
@@ -2577,6 +2595,50 @@ document.addEventListener('paste',function(e){
   if(st==='dup'){toast('Этот чек уже записан');return}
   rebuild();persist();toast(st==='added'?'Чек записан':'Чек ждёт категорию');if(!UI.editor)render();
 });
+/* кнопка «Назад» Android (версия 17.8): без неё жест «назад» закрывает всё приложение.
+   Пока открыто что-то закрываемое — в истории лежит одна запись-заглушка; «назад» закрывает верхний слой (как Esc) и ставит заглушку снова.
+   На главном экране («Операции») заглушки нет — «назад» выходит из приложения, как принято на Android. */
+var HG=false,HGskip=false;
+function canBack(){return !!(UI.loaded&&D&&D.cats.length&&(UI.editor||UI.catEdit||UI.sheet||UI.report||UI.search!==null||UI.sShop||UI.sCat||UI.setView||UI.tab!=='ops'))}
+function hgArm(){
+  if(!TOUCH||HGskip)return;var cb=canBack();
+  try{if(cb&&!HG){history.pushState({bg:1},'');HG=true}else if(!cb&&HG){HG=false;HGskip=true;history.back()}}catch(e){}
+}
+function backStep(){
+  var E=UI.editor;
+  if(E){if(E.panel==='cat'&&E.catParent){E.catParent=null;return 'ov'}UI.editor=null;return 'all'}
+  if(UI.catEdit){UI.catEdit=null;return 'ov'}
+  if(UI.sheet){UI.sheet=null;return 'ov'}
+  if(UI.report)UI.report=null;
+  else if(UI.search!==null)UI.search=null;
+  else if(UI.sShop)UI.sShop=null;
+  else if(UI.sCat)UI.sCat=null;
+  else if(UI.setView)UI.setView=null;
+  else if(UI.tab==='reports'&&!DESK)UI.tab='stats';
+  else if(UI.tab!=='ops')UI.tab='ops';
+  else return false;
+  window.scrollTo(0,0);return 'all';
+}
+window.addEventListener('popstate',function(){
+  if(HGskip){HGskip=false;hgArm();return}
+  HG=false;if(!TOUCH||UI.lock)return hgArm();
+  var r=backStep();if(r==='ov')renderOv();else if(r)render();else hgArm();
+});
+/* «Поделиться» → «Бюджет» (Android, share_target в манифесте): текст чека приходит в адресе ?text=… ; ярлык на иконке ?a=add */
+function shareIn(search){
+  var q;try{q=new URLSearchParams(search||'')}catch(e){return}
+  var txt=[q.get('title'),q.get('text'),q.get('url')].filter(function(x){return x&&String(x).trim()}).join('\n'),act=q.get('a');
+  if(!txt&&!act)return;
+  try{history.replaceState(null,'',location.pathname)}catch(e){}
+  if(!D||!D.cats.length)return;
+  if(act==='add'){UI.tab='ops';UI.setView=null;A.add({dataset:{}});return}
+  UI.tab='ops';UI.setView=null;UI.report=null;
+  if(txt.trim().length<10){toast('Пришёл пустой текст — чека нет');return}
+  var st=ingestReceipt(txt.slice(0,6000),Date.now());
+  if(st==='none'){toast('Это не похоже на чек');return}
+  if(st==='dup'){toast('Этот чек уже записан');return}
+  rebuild();persist();toast(st==='added'?'Чек записан':'Чек ждёт категорию');
+}
 /* подсказки графиков при наведении мыши */
 document.addEventListener('mouseover',function(e){if(TOUCH)return;var tp=e.target.closest&&e.target.closest('[data-tip]');if(tp)showTip(tp,e);else hideTip()});
 /* установка в Chrome (Windows): своя кнопка в «Настройках» */
@@ -2599,7 +2661,7 @@ async function init(){
   if(fresh){try{var old=JSON.parse(localStorage.getItem('budget-tracker-v1')||'null');if(old&&old.settings&&Array.isArray(old.settings.periods)&&old.settings.periods.length){D.limit=old.settings;persist()}}catch(e){}}
   var sc=idb?await idbGet('sec'):null;if(!sc){try{sc=JSON.parse(localStorage.getItem('budget-sec')||'null')}catch(e){}}SEC=sc||{};
   if(SEC.pin)UI.lock={mode:'unlock',buf:''};
-  rebuild();reconcile();UI.loaded=true;dedupNow();fabWant();puOpen(location.search);render();
+  rebuild();reconcile();UI.loaded=true;dedupNow();fabWant();shareIn(location.search);puOpen(location.search);render();
   if(SEC.pin&&SEC.fid)setTimeout(function(){fidUnlock(true)},350);
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(function(){});
