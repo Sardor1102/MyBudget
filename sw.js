@@ -1,6 +1,6 @@
 // Офлайн-кэш: приложение открывается без интернета.
 // Новая версия ставится кнопкой «Обновить» в настройках (её показывает version.json).
-const CACHE = 'budget-v17.6';
+const CACHE = 'budget-v17.8';
 const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './sql-wasm.js', './sql-wasm.wasm'];
 
 self.addEventListener('install', e => {
@@ -21,7 +21,8 @@ self.addEventListener('fetch', e => {
   e.respondWith(caches.open(CACHE).then(cache =>
     cache.match(req, { ignoreSearch: true }).then(cached => {
       const fresh = fetch(req, { cache: 'no-cache' }).then(res => {
-        if (res.ok) cache.put(req, res.clone());
+        // ключ без ?… — текст чека из «Поделиться» (?text=) не остаётся в кэше
+        if (res.ok) cache.put(url.search ? url.origin + url.pathname : req, res.clone());
         return res;
       }).catch(() => cached);
       return cached || fresh;
