@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.5'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.6'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches);
@@ -1872,7 +1872,7 @@ function viewSettings(){
   h+=navRow('open-trim','Удалить старые операции','Оставить данные только с нужной даты');
   h+=navRow('open-bak','Резервная копия',D.lastBackup?'Последняя копия: '+shortDate(D.lastBackup):'<span class="neg">Копию ещё не сохраняли</span>');
   h+='</div><button class="btn ghost block danger" data-act="reset">'+(UI.resetArm?'Точно удалить всё? Нажми ещё раз':'Удалить все данные')+'</button>';
-  h+='<p class="small vline" data-act="ver-tap">Версия '+APP_VERSION+'</p><p class="small vline" style="margin-top:2px">Приложение анонимно считает число установок — без ваших данных.</p>';
+  h+='<p class="small vline" data-act="ver-tap">Версия '+APP_VERSION+'</p>'+(statsOn()?'<p class="small vline" style="margin-top:2px">Приложение анонимно считает число установок — без ваших данных.</p>':'');
   return wrap(h);
 }
 /* ================= удалить старые операции (версия 17.1) ================= */
@@ -2144,10 +2144,13 @@ async function doUpdate(){
 }
 /* anonymous install counter (worker/stats.js): once a day — random install id + app version, nothing else */
 var STATS_URL='https://budget-stats.ob-0849d5d2.workers.dev';
+/* счётчик установок — только у оригинала; копии (fork) на других адресах ничего не отправляют */
+var STATS_HOST='orifjonsultonov11-a11y.github.io';
+function statsOn(){return location.hostname===STATS_HOST||(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&!!window.__statsTest)}
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function statsPing(){
-  if(!navigator.onLine||location.protocol==='file:'||(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)&&!window.__statsTest))return;
+  if(!navigator.onLine||location.protocol==='file:'||!statsOn())return;
   var id=lsGet('budget-iid');if(!id){id=randKey();lsSet('budget-iid',id)}
   var mark=today()+'|'+APP_VERSION;if(lsGet('budget-ping')===mark)return;
   fetch(STATS_URL+'/ping',{method:'POST',body:JSON.stringify({id:id,v:APP_VERSION}),keepalive:true}).then(function(r){if(r.ok)lsSet('budget-ping',mark)}).catch(function(){});
@@ -2293,7 +2296,7 @@ var A={
   'sy-off':function(){if(!UI.syOffArm){UI.syOffArm=true;return}UI.syOffArm=false;SY=null;sySave();toast('Синхронизация выключена на этом устройстве')},
   'sy-over':function(){if(!UI.syOverArm){UI.syOverArm=true;return}UI.syOverArm=false;syncNow({overwrite:true,force:true});toast('Заменяю данные на сервере')},
   'open-pin':function(){UI.setView='pin';window.scrollTo(0,0)},
-  'ver-tap':function(){var n=Date.now();UI.vt=(UI.vt||[]).filter(function(t){return n-t<3000});UI.vt.push(n);if(UI.vt.length>=5){UI.vt=[];statsLoad(true)}return 'ov'},
+  'ver-tap':function(){var n=Date.now();UI.vt=(UI.vt||[]).filter(function(t){return n-t<3000});UI.vt.push(n);if(UI.vt.length>=5&&statsOn()){UI.vt=[];statsLoad(true)}return 'ov'},
   'stats-reload':function(){statsLoad(false)},
   'open-widget':function(){UI.setView='widget';window.scrollTo(0,0);wsSoon()},
   'wg-copy':function(){
