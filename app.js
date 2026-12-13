@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.10'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.11'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -123,9 +123,11 @@ function isNX(id){var c=C.cat[id];if(!c)return false;if(c.nx)return true;var p=c
 function isExp(t){return t.type==='exp'&&!isNX(t.cat)}
 function isInc(t){return t.type==='inc'&&!isNX(t.cat)}
 function counts(id){var c=C.cat[id];if(!c)return true;if(isNX(id))return false;if(c.nl)return false;var p=c.parent&&C.cat[c.parent];if(p&&p.nl)return false;return true}
-var PAL=['--s1','--s2','--s3','--s4','--s5','--s6','--s7','--s8'];
-var PALHEX=['#2a78d6','#eb6834','#1baf7a','#eda100','#e87ba4','#008300','#6250d6','#e34948'];
-function colorOf(id){var s=C.slot[id];return s!=null&&s<8?'var('+PAL[s]+')':'var(--other)'}
+var PAL=['--s1','--s2','--s3','--s4','--s5','--s6','--s7','--s8','--s9','--s10','--s11','--s12','--s13','--s14'];
+var PALHEX=['#2a78d6','#eb6834','#1baf7a','#eda100','#e87ba4','#008300','#6250d6','#e34948','#0f9fb0','#a8662b','#b148c8','#6f8f00','#3f51b5','#d4387a'];
+/* colour index of a top-level category: chosen by hand (cat.color), else by slot; slots past 8 cycle through the extra colours */
+function palIdx(id){var c=C.cat[id];if(c&&c.color!=null&&PAL[c.color])return +c.color;var s=C.slot[id];return s==null?null:s<8?s:8+(s-8)%(PAL.length-8)}
+function colorOf(id){var i=palIdx(id);return i==null?'var(--other)':'var('+PAL[i]+')'}
 
 /* ================= persistence ================= */
 var idb=null,saveT=null;
@@ -437,7 +439,7 @@ function limitRowFor(date){if(!D.limit)return null;var all=compute();for(var i=0
 /* ================= widget (Scriptable, worker/widget.js): short summary to the user's own Apple Pay server ================= */
 function widgetSummary(){
   var t=today(),out={v:2,date:t,lim:null,exp:null};
-  function slotC(id){var sl=C.slot[id];return sl!=null&&sl<8?PALHEX[sl]:'#b5b4ad'}
+  function slotC(id){var i=palIdx(id);return i==null?'#b5b4ad':PALHEX[i]}
   function catsOf(from,to){var m={},total=0;D.tx.forEach(function(x){if(!isExp(x)||x.date<from||x.date>to)return;var k=topId(x.cat);m[k]=(m[k]||0)+x.amount;total+=x.amount});
     var arr=Object.keys(m).map(function(k){return{id:k,s:m[k]}}).sort(function(a,b){return b.s-a.s}),top=arr.slice(0,5),rest=arr.slice(5).reduce(function(a,x){return a+x.s},0);
     var cats=top.map(function(x){var c=C.cat[x.id];return{n:c?splitName(c.name).label:'Без категории',s:x.s,p:total?Math.round(x.s/total*100):0,c:slotC(x.id)}});
@@ -2161,7 +2163,11 @@ function viewCatEdit(){
   h+='<div class="label mt2">Название</div><input class="in wide mt" data-k="cname" value="'+esc(draft('cname',c?splitName(c.name).label:''))+'" placeholder="'+(parent?'Например, Кафе':'Например, Продукты')+'" autocomplete="off">';
   if(!isNew)h+='<button class="btn block mt" data-act="cat-save">Сохранить название</button>';
   var ck=c?iconKey(c):(e.icon||autoIcon({name:String(draft('cname',''))})||(parent&&C.cat[parent]?iconKey(C.cat[parent]):'tag'));
-  h+='<div class="label mt2">Иконка'+(isNew&&!e.icon?' <span class="muted">· подобрана по названию, можно выбрать другую</span>':'')+'</div><div class="igrid" style="--cc:'+colorOf(parent?topId(parent):c?topId(c.id):'')+'">'+Object.keys(ICONS).map(function(k){return '<button class="ig'+(k===ck?' on':'')+'" data-act="cat-icon" data-val="'+k+'" aria-label="'+k+'">'+svgI(k)+'</button>'}).join('')+'</div>';
+  var autoI=isNew?(function(n){return n<8?n:8+(n-8)%(PAL.length-8)})(tops(type,true).length):null;
+  var cc=parent?colorOf(topId(parent)):c?colorOf(c.id):'var('+PAL[e.color!=null?e.color:autoI]+')';
+  if(!parent){var cur=c?(c.color!=null&&PAL[c.color]?+c.color:null):(e.color!=null?e.color:null),shown=cur!=null?cur:c?palIdx(c.id):autoI;
+    h+='<div class="label mt2">Цвет'+(cur==null?' <span class="muted">· выбран сам, можно поменять</span>':'')+'</div><div class="cpick">'+PAL.map(function(v,i){return '<button class="'+(i===shown?'on':'')+'" style="--cc:var('+v+')" data-act="cat-color" data-val="'+i+'" aria-label="Цвет '+(i+1)+'"></button>'}).join('')+(cur!=null?'<button class="auto" data-act="cat-color" data-val="">Авто</button>':'')+'</div>'}
+  h+='<div class="label mt2">Иконка'+(isNew&&!e.icon?' <span class="muted">· подобрана по названию, можно выбрать другую</span>':'')+'</div><div class="igrid" style="--cc:'+cc+'">'+Object.keys(ICONS).map(function(k){return '<button class="ig'+(k===ck?' on':'')+'" data-act="cat-icon" data-val="'+k+'" aria-label="'+k+'">'+svgI(k)+'</button>'}).join('')+'</div>';
   if(isNew)h+='<button class="btn block mt2" data-act="cat-save">Создать</button>';
   if(c){
     if(type==='exp'&&!isNX(c.id)){var pg=c.parent&&C.cat[c.parent]&&C.cat[c.parent].grp;h+='<div class="label mt2">Группа для «50/30/20»'+(c.parent&&!c.grp&&pg?' <span class="muted">· как у родителя: '+(pg==='need'?'необходимое':'желания')+'</span>':'')+'</div><div class="seg mt">'+seg('cat-grp','need','Необходимое',c.grp||'')+seg('cat-grp','want','Желания',c.grp||'')+seg('cat-grp','','Не выбрано',c.grp||'')+'</div>'}
@@ -2584,6 +2590,7 @@ var A={
   ctype:function(el){UI.catType=el.dataset.val},
   'cat-grp':function(el){var c=UI.catEdit&&C.cat[UI.catEdit.id];if(!c)return;if(el.dataset.val)c.grp=el.dataset.val;else delete c.grp;persist();return 'ov'},
   'cat-limit':function(el){var c=C.cat[el.dataset.id];if(!c)return;var p=c.parent&&C.cat[c.parent];if(p&&p.nl){toast('Сначала включи «'+splitName(p.name).label+'»');return}c.nl=!c.nl;rebuild();persist();return UI.catEdit?'both':undefined},
+  'cat-color':function(el){var e=UI.catEdit,c=e.id&&C.cat[e.id],v=el.dataset.val===''?null:+el.dataset.val;if(!c){e.color=v;return 'ov'}if(v==null)delete c.color;else c.color=v;rebuild();persist()},
   'cat-icon':function(el){var e=UI.catEdit,c=e.id&&C.cat[e.id];if(!c){e.icon=el.dataset.val;return 'ov'}c.icon=el.dataset.val;rebuild();persist()},
   'cat-edit':function(el){UI.catEdit={id:el.dataset.id};delete UI.d.cname;return 'ov'},
   'cat-new':function(){UI.catEdit={id:null,type:UI.catType,parent:null};UI.d.cname='';return 'ov'},
@@ -2593,7 +2600,7 @@ var A={
     var e=UI.catEdit,name=String(draft('cname',e.id&&C.cat[e.id]?C.cat[e.id].name:'')).trim();if(!name){toast('Введи название');return 'ov'}
     if(e.id){var oc=C.cat[e.id],os=splitName(oc.name);if(name!==os.label)oc.name=name;toast('Сохранено')}
     else{var sib=D.cats.filter(function(c){return c.type===e.type&&c.parent===(e.parent||null)}),mx=sib.reduce(function(a,c){return Math.max(a,c.order)},0);
-      var nc={id:newId(),name:name,type:e.type,parent:e.parent||null,order:mx+1,archived:false,nl:false};if(e.icon)nc.icon=e.icon;D.cats.push(nc);toast('Категория добавлена')}
+      var nc={id:newId(),name:name,type:e.type,parent:e.parent||null,order:mx+1,archived:false,nl:false};if(e.icon)nc.icon=e.icon;if(e.color!=null&&!nc.parent)nc.color=e.color;D.cats.push(nc);toast('Категория добавлена')}
     UI.catEdit=null;delete UI.d.cname;rebuild();persist();
   },
   'cat-move':function(el){
