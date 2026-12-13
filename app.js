@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.8'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.9'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -214,6 +214,12 @@ function ingestReceipt(text,t0,id){
 /* та же покупка другим чеком (Paynet + налоговый): сумма та же, время ±3 мин */
 function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src&&x.src!=='Apple Pay'&&x.amount===rc.amount&&Math.abs((x.t||0)-rc.t)<=180000}return D.tx.some(n)||D.inbox.some(n)}
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
+/* версия 17.9: приложение и сервер — один Worker (wrangler.jsonc). Если адрес сервера не задан, проверяем, не отвечает ли сервер на этом же сайте */
+var HERE=null;
+function hereProbe(){if(HERE!==null||apBase()||!/^https?:$/.test(location.protocol))return;HERE=false;
+  fetch(location.origin+'/sync/ver',{cache:'no-store'}).then(function(r){return r.status===401?r.json():null}).then(function(j){if(j&&j.error==='key'){HERE=location.origin;if(!UI.editor)render()}}).catch(function(){})}
+function hereCard(){hereProbe();if(!HERE||apBase())return '';return '<div class="card"><h3>Сервер уже есть на этом сайте</h3><p class="small">Приложение открыто с вашего сервера Cloudflare ('+esc(HERE.replace(/^https?:\/\//,''))+'). Отдельный адрес вводить не нужно.</p><button class="btn block mt" data-act="ap-here">Подключить этот сервер</button></div>'}
+function apHere(){if(!HERE)return Promise.resolve();D.ap.url=HERE;D.ap.err=null;D.ap.last=null;delete UI.d['ap-url'];persist();return apSync(true)}
 var apBusy=false,apT=0;
 function apSync(force){
   if(!D||!apBase()||!D.ap.key||apBusy||!navigator.onLine)return Promise.resolve();
@@ -1699,6 +1705,7 @@ function syParse(s){s=String(s||'').trim().replace(/\s+/g,'');var m=s.match(/BDG
 function syStatus(){if(!SY||!SY.ek)return 'Выключена — телефон и компьютер не связаны';if(SY.err)return '<span class="neg">'+(SY.err==='old'?'Нужно обновить сервер':SY.err==='wrongkey'?'Другой код шифрования':esc(SY.err))+'</span>';return '<span class="pos">Включена</span>'+(SY.last?' · '+(localDay(SY.last)===today()?'сегодня':shortDate(localDay(SY.last)))+' в '+hm(SY.last):'')}
 function viewSync(){
   var h=subTop('Синхронизация'),on=SY&&SY.ek;
+  if(!on)hereProbe();
   h+='<div class="card"><p class="small" style="margin-top:0">Одни и те же данные на телефоне и компьютере. Изменения с обоих устройств объединяются: добавленное на одном появляется на другом, удалённое — удаляется. Если одну операцию изменили на двух устройствах, остаётся последняя правка.</p>'+
     '<p class="small">Данные хранятся на вашем сервере Cloudflare ('+(ANDROID?'вашем':'том же, что для Apple Pay')+') <b>в зашифрованном виде</b>: ключ шифрования есть только на ваших устройствах, сервер и Cloudflare прочитать данные не могут. Пароль приложения у каждого устройства свой.</p></div>';
   if(on){
@@ -1711,7 +1718,7 @@ function viewSync(){
     h+='<button class="btn ghost block danger" data-act="sy-off">'+(UI.syOffArm?'Точно выключить? Нажмите ещё раз':'Выключить на этом устройстве')+'</button><p class="small" style="margin:6px 4px">Данные на этом устройстве останутся, просто перестанут обмениваться.</p>';
     return wrap(h);
   }
-  h+='<div class="card"><h3>Первое устройство</h3>'+(apBase()?'<p class="small">Включите здесь, если это устройство — главное (обычно телефон с подключённым Apple Pay). Его данные станут основой.</p><button class="btn block mt" data-act="sy-start">Включить синхронизацию</button>':'<p class="small">Нужен ваш сервер Cloudflare'+AP_SAME+'. Сначала подключите его: «Настройки → '+AP_T+'».</p><button class="btn ghost block mt" data-act="open-ap">Открыть «'+AP_T+'»</button>')+'</div>';
+  h+='<div class="card"><h3>Первое устройство</h3>'+(apBase()||HERE?'<p class="small">Включите здесь, если это устройство — главное (обычно телефон с подключённым Apple Pay). Его данные станут основой.</p><button class="btn block mt" data-act="sy-start">Включить синхронизацию</button>':'<p class="small">Нужен ваш сервер Cloudflare'+AP_SAME+'. Сначала подключите его: «Настройки → '+AP_T+'».</p><button class="btn ghost block mt" data-act="open-ap">Открыть «'+AP_T+'»</button>')+'</div>';
   h+='<div class="card"><h3>Подключить по коду</h3><p class="small">Если синхронизация уже включена на другом устройстве: там «Показать код» → «Скопировать», здесь вставьте. Данные этого устройства объединятся с данными того.</p>'+
     '<textarea class="in wide mt" data-k="sycode" rows="3" placeholder="BDG1:…" autocomplete="off" spellcheck="false">'+esc(draft('sycode',''))+'</textarea><button class="btn block mt" data-act="sy-join">Подключить</button></div>';
   return wrap(h);
@@ -1839,6 +1846,7 @@ function limitCard(){
 }
 function viewAp(){
   var ap=D.ap,h=subTop(AP_T);
+  h+=hereCard();
   h+='<div class="card"><p class="small" style="margin-top:0">'+(ANDROID?'Ваш сервер Cloudflare нужен для синхронизации с компьютером и уведомлений. Автоматической записи оплат, как Apple Pay на iPhone, на Android нет — траты из чеков вносятся кнопкой «Чек» или через «Поделиться» → «Бюджет» (ниже). Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».':'Оплаты телефоном сами попадают в расходы: команда iPhone отправляет их на твой сервер Cloudflare, приложение забирает при открытии. Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».')+'</p>'+
     '<p class="small">Статус: '+apStatus()+'</p>'+
     '<div class="label mt">Адрес сервера</div><input class="in wide mt" data-k="ap-url" value="'+esc(draft('ap-url',ap.url||''))+'" placeholder="https://budget-pay.имя.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">'+
@@ -2389,9 +2397,10 @@ var A={
     persist();var np=compute(),nl=locate(np,today()),q=nl.cur||nl.ended||np[np.length-1];toast('Сохранено: '+range(q));
   },
   'set-back':function(){UI.setView=null;window.scrollTo(0,0)},
+  'ap-here':function(){toast('Подключаю…');apHere().then(function(){render();toast(D.ap.err?'Сервер: '+D.ap.err:'Сервер подключён')})},
   'open-ap':function(){UI.setView='ap';window.scrollTo(0,0)},
   'open-sync':function(){UI.setView='sync';UI.syShow=false;UI.syOffArm=false;window.scrollTo(0,0);syncNow()},
-  'sy-start':function(){var a=new Uint8Array(32);crypto.getRandomValues(a);SY={ek:u8b64(a),v:0,dirty:true};sySave();syncNow({force:true});toast('Синхронизация включена')},
+  'sy-start':function(){if(!apBase()&&HERE){toast('Подключаю сервер…');apHere().then(function(){if(D.ap.err){render();toast('Сервер: '+D.ap.err);return}A['sy-start']();render()});return}var a=new Uint8Array(32);crypto.getRandomValues(a);SY={ek:u8b64(a),v:0,dirty:true};sySave();syncNow({force:true});toast('Синхронизация включена')},
   'sy-join':function(){var o=syParse(UI.d.sycode);if(!o){toast('Это не код подключения');return}
     if(!D.tx.length){D.cats=[];D.goals=[];rebuild();HS=hsBuild(D)} /* пустое устройство не добавляет свои стандартные категории к данным другого */
     D.ap.url=o.u;D.ap.key=o.k;D.ap.err=null;SY={ek:o.e,v:0,dirty:true};sySave();delete UI.d.sycode;persist();flush();syncNow({force:true});apSync(true);toast('Подключаю…')},
