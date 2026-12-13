@@ -9,5 +9,8 @@
   "assets": { "directory": "." },
   "kv_namespaces": [{ "binding": "QUEUE" }],
   "triggers": { "crons": ["0 * * * *"] },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Предпросмотр PR в Cloudflare (npx wrangler preview) требует этот блок. Хранилища у предпросмотра нет:
+  // открывается только приложение, сервер (/sync и т. д.) работает в основном деплое.
+  "previews": {}
 }
