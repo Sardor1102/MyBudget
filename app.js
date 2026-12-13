@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.13'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.14'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -414,7 +414,9 @@ function hasEntry(date){return !!(C.byDate[date]&&C.byDate[date].length)||!!D.ze
 function entered(date){return hasEntry(date)||!!(D.limit&&!D.limit.askEmpty&&date<=today())}
 /* v17.13: what carries over to the next day / period (limit.noPlus — no surplus, limit.noMinus — no deficit) */
 function limCut(x){var st=D.limit||{};return x>0&&st.noPlus||x<0&&st.noMinus?0:x}
-function carryAll(){var st=D.limit||{};return !st.noPlus&&!st.noMinus}
+function carryAll(){var st=D.limit||{};return !st.noPlus&&!st.noMinus&&!st.noNextPlus&&!st.noNextMinus}
+/* v17.14: between periods only (limit.noNextPlus / noNextMinus) */
+function perCut(x){var st=D.limit||{};x=limCut(x);return x>0&&st.noNextPlus||x<0&&st.noNextMinus?0:x}
 function limitSpent(date){var s=0;(C.byDate[date]||[]).forEach(function(t){if(t.type==='exp'&&counts(t.cat))s+=t.amount});return s}
 function spentOf(date){return entered(date)?limitSpent(date):null}
 function compute(){
@@ -423,7 +425,7 @@ function compute(){
     var N=diff(p.start,p.end)+1,rows=[],c=carry,tot=0;
     for(var i=0;i<N;i++){var date=addDays(p.start,i),l=dayLim(p.limit,N,i),sp=hasEntry(date)?limitSpent(date):D.limit.askEmpty||date>td?null:0,before=i?limCut(c):c;c=before+l-(sp||0);tot+=sp||0;rows.push({date:date,i:i,lim:l,carry:before,spent:sp,rest:c})}
     /* bal — budget minus spent for the period; next — what goes to the next period */
-    var r={start:p.start,end:p.end,limit:p.limit,idx:idx,N:N,rows:rows,carryIn:carry,spent:tot,final:c,bal:carry+p.limit-tot,next:limCut(c)};carry=r.next;return r;
+    var r={start:p.start,end:p.end,limit:p.limit,idx:idx,N:N,rows:rows,carryIn:carry,spent:tot,final:c,bal:carry+p.limit-tot,next:perCut(c)};carry=r.next;return r;
   });
 }
 function locate(all,t){for(var i=0;i<all.length;i++)if(all[i].start<=t&&t<=all[i].end)return{cur:all[i]};if(!all.length)return{};if(t>all[all.length-1].end)return{ended:all[all.length-1]};return{upcoming:all[0]}}
@@ -979,7 +981,7 @@ function viewLimitToday(all){
   h+='</div>';
   if(missing.length)h+='<div class="card warn"><div class="wt">Не внесено: '+missing.length+' '+plural(missing.length,'день','дня','дней')+'</div><div class="chips">'+missing.slice(-8).reverse().map(function(x){return '<button class="chip" data-act="open-day" data-date="'+x.date+'">'+shortDate(x.date)+'</button>'}).join('')+'</div><p class="small">Пока в дне нет ни одной операции, его лимит считается неиспользованным. Если трат не было — внеси 0. Или включи «Дни без записей = 0» в настройках лимита.</p></div>';
   h+=backupNag();
-  h+='<div class="card"><div class="between"><span class="label">Период · '+range(p)+'</span><span class="label">день '+(i+1)+' из '+p.N+'</span></div><div class="mt">'+kv('Бюджет',fmt(p.limit))+(p.carryIn?kv('Перенос с прошлого',fmtS(p.carryIn),cls(p.carryIn)):'')+kv('Потрачено (в лимите)',fmt(p.spent))+kv('Осталось на период',fmt(p.bal),cls(p.bal),'total')+'</div></div>';
+  h+='<div class="card"><div class="between"><span class="label">Период · '+range(p)+'</span><span class="label">день '+(i+1)+' из '+p.N+'</span></div><div class="mt">'+kv('Бюджет',fmt(p.limit))+(p.carryIn?kv('Перенос с прошлого',fmtS(p.carryIn),cls(p.carryIn)):'')+kv('Потрачено (в лимите)',fmt(p.spent))+kv('Осталось на период',fmt(p.bal),cls(p.bal),'total')+'</div><button class="link mt" data-act="open-carry">'+carryLbl()+'</button></div>';
   return h;
 }
 /* end-of-period lines: with full carry — as before; otherwise the period result and what goes on */
@@ -1906,11 +1908,14 @@ function limitCard(){
     opt('week','<span data-act="lim-mode" data-val="week">Каждую неделю, с понедельника по воскресенье</span>')+
     opt('custom','<span data-act="lim-mode" data-val="custom">Свои даты</span><span class="dates"><label>с <input class="in dt" type="date" data-mode="custom" data-k="lim-start" value="'+draft('lim-start',p.start)+'"></label><label>по <input class="in dt" type="date" data-mode="custom" data-k="lim-end" value="'+draft('lim-end',p.end)+'"></label></span>')+
     '<button class="btn block mt2" data-act="lim-save">Сохранить</button><p class="small">Лимит на день и остатки пересчитаются за весь текущий период.</p></div>'+
-    '<div class="card"><h3>Перенос и пустые дни</h3>'+limSw('noPlus','Переносить остатки','Неистраченное прибавляется к следующим дням')+
+    '<div class="card" id="carry-card"><h3>Перенос и пустые дни</h3>'+limSw('noPlus','Переносить остатки','Неистраченное прибавляется к следующим дням')+
     limSw('noMinus','Переносить недостаток','Перерасход вычитается из следующих дней')+
     limSw('askEmpty','Дни без записей = 0','День без операций считается днём без расходов, «внести 0» не нужно')+
-    '<p class="small">Выключишь перенос — у каждого дня будет только свой лимит. Применяется сразу ко всем дням.</p></div>';
+    '<div class="label mt2">В следующий период</div>'+limSw('noNextPlus','Переносить остаток периода','Неистраченное за период переходит в следующий')+
+    limSw('noNextMinus','Переносить недостаток периода','Перерасход за период вычитается из следующего')+
+    '<p class="small">Первые два — перенос между днями (и между периодами тоже). Нижние два — только между периодами: каждый новый период начнётся с нуля. Применяется сразу.</p></div>';
 }
+function carryLbl(){var st=D.limit;return 'Перенос: '+(carryAll()?'всё переносится':[st.noPlus?'остатки между днями — нет':'',st.noMinus?'недостаток между днями — нет':'',st.noNextPlus?'остаток в след. период — нет':'',st.noNextMinus?'недостаток в след. период — нет':''].filter(Boolean).join(', '))+' · изменить'}
 function limSw(k,title,sub){var on=!D.limit[k];return '<div class="row"><span>'+title+'<br><small>'+sub+'</small></span><button class="sw'+(on?' on':'')+'" data-act="lim-tog" data-val="'+k+'" aria-label="Вкл/выкл"></button></div>';
 }
 function viewAp(){
@@ -2557,6 +2562,7 @@ var A={
     if(a>(g.saved||0)){toast('В цели только '+fmt(g.saved||0));return}g.saved-=a;delete UI.d['ga-'+g.id];persist();toast('Возвращено '+fmt(a))},
   'g-del':function(el){var id=el.dataset.id;if(UI.gDel!==id){UI.gDel=id;return}D.goals=D.goals.filter(function(x){return x.id!==id});UI.gDel=null;UI.gOpen=null;persist();toast('Цель убрана')},
   'open-lim':function(){UI.setView='lim';window.scrollTo(0,0)},
+  'open-carry':function(){UI.tab='settings';UI.setView='lim';UI.d={};setTimeout(function(){var e=document.getElementById('carry-card');if(e)e.scrollIntoView()},50)},
   'open-imp':function(){UI.setView='imp';window.scrollTo(0,0)},
   'open-bak':function(){UI.setView='bak';window.scrollTo(0,0)},
   'open-trim':function(){UI.setView='trim';UI.trimArm=false;if(!UI.d.trimDate)UI.d.trimDate=mkOf(today())+'-01';window.scrollTo(0,0)},
