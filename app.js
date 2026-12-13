@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.9'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.10'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -211,6 +211,49 @@ function ingestReceipt(text,t0,id){
   if(rc.mer&&c){D.tx.push({id:'ap'+id,type:'exp',date:date,amount:rc.amount,cat:c,note:nm,memo:'',t:t,mer:rc.mer,mk:rc.mk,src:rc.src});return 'added'}
   D.inbox.push({id:id,amount:rc.amount||0,mer:rc.mer,mk:rc.mk,src:rc.src,date:date,t:t});return 'wait';
 }
+/* версия 17.10: уведомления банка / Google Wallet / СМС на Android (MacroDroid → POST /notif). Текст: строки «приложение, заголовок, текст» */
+var NT_SRC='Уведомление';
+function ntNum(s){s=String(s).replace(/\s+/g,'');if(/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s))s=s.replace(/,/g,'');s=s.replace(/[.,]\d{1,2}$/,'');return +s.replace(/\D/g,'')||0}
+function parseNotif(text){
+  var L=String(text||'').replace(/\r/g,'').replace(/[   ]/g,' ').split('\n').map(function(x){return x.trim()}),app=L[0]||'',title=L[1]||'',body=L.slice(2).join(' ').trim();
+  var all=(title+' \n '+body),low=all.toLowerCase(),r={src:NT_SRC,app:app};
+  /* приход денег, коды, отказы — не расход */
+  if(/зачисл|поступ|пополн|получен|вам перев|возврат|popolnen|zachislen|postuplen|kirim|tushdi|to.?ldiril|qabul qil|credited|received|refund|top.?up/.test(low)&&!/оплат|покупк|списан|oplata|pokupka|spisan|xarid|to.?lov|purchase|payment|paid|spent/.test(low)){r.skip='приход';return r}
+  if(/отклон|отказ|недостаточно|rad etil|declin|failed|не прошл/.test(low)){r.skip='отказ';return r}
+  if(/(код|kod|code|parol|пароль)\b[^0-9]{0,25}\d{4,6}\b/.test(low)&&!/оплат|покупк|списан|xarid|purchase/.test(low)){r.skip='код';return r}
+  var NUM='(\\d{1,3}(?:[ ,.]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)',CUR="(?:uzs|сум|сўм|so.?m|sum)(?![a-zа-яё])";
+  var re=new RegExp(NUM+'\\s*'+CUR+'|'+CUR+'\\s*'+NUM,'gi'),m,vals=[];
+  while((m=re.exec(all))){var pre=all.slice(Math.max(0,m.index-24),m.index).toLowerCase(),v=ntNum(m[1]||m[2]);
+    if(v>0&&!/баланс|остат|доступ|qoldiq|balans|mavjud|limit|лимит|комисс|komissiya|cashback|кэшб|кешб|bonus|бонус/.test(pre))vals.push(v)}
+  if(!vals.length){var lab=all.match(/(?:summa|сумма|amount|miqdor)\s*[:=]?\s*(\d[\d ,.]*\d|\d)/i);if(lab)vals.push(ntNum(lab[1]))}
+  r.amount=vals[0]||0;
+  if(!r.amount){r.skip='нет суммы';return r}
+  /* магазин: подпись → «Оплата/Покупка …» → заголовок (Google Wallet пишет магазин в заголовке) → название приложения */
+  function clean(x){return String(x||'').replace(/\*+\s*\d{2,4}|\b\d{4}\s*\*+\d*|\b\d{2}[.\/]\d{2}(?:[.\/]\d{2,4})?\b|\b\d{1,2}:\d{2}(?::\d{2})?\b/g,' ').replace(new RegExp(NUM+'\\s*'+CUR+'|'+CUR+'\\s*'+NUM,'gi'),' ').replace(/\b(?:uz|uzb)\b\.?\s*$/i,'').replace(/^[\s:;,.\-–—•|]+|[\s:;,.\-–—•|]+$/g,'').replace(/\s+/g,' ').trim()}
+  var GEN=/^(оплата|покупка|платеж|платёж|списание|операция|транзакция|xarid|to.?lov|chiqim|purchase|payment|transaction|card|карта|karta|humo|uzcard|visa|mastercard|google ?(pay|wallet)|wallet|\d+)$/i;
+  function ok(x){x=clean(x);return x.length>=2&&x.length<=60&&/[a-zа-яё]{2}/i.test(x)&&!GEN.test(x)&&!/карт|karta|card|баланс|balans|qoldiq|остат|успешн|соверш|выполн|одобр|amalga|muvaffaq|oshirildi|success|approved|код|kod/i.test(x)?x:''}
+  function first(x){var v='';String(x||'').replace(new RegExp(NUM+'\\s*'+CUR+'|'+CUR+'\\s*'+NUM,'gi'),' ; ').split(/[;,|•>]|\.\s|\s[-–—]\s/).some(function(p){v=ok(p.replace(/^\s*(?:в|во|at|in|da|на)\s+/i,''));return !!v});return v}
+  var mer='',lb=all.match(/(?:магазин|мерчант|продавец|место|получатель|merchant|mesto|magazin|sotuvchi|savdo nuqtasi|do.?kon|qabul qiluvchi)\s*[:\-]\s*([^\n;,|]{2,60})/i);
+  if(lb)mer=first(lb[1]);
+  if(!mer){var op=all.match(/(?:оплата|покупка|pokupka|oplata|списание|spisanie|xarid|to.?lov|purchase|payment)\s*(?:в|at|:|-|—)?\s*([^\n|]{2,140})/i);if(op)mer=first(op[1])}
+  if(!mer&&title&&clean(title).toLowerCase()!==clean(app).toLowerCase())mer=ok(title);
+  if(!mer)mer=first(body);
+  r.mer=mer||app||NT_SRC;r.mk=mer?normM(mer)||null:null;
+  return r;
+}
+/* одна покупка пришла и СМС, и уведомлением банка: та же сумма в пределах 3 минут */
+function ntNear(a,t){return D.tx.concat(D.inbox).some(function(x){return x.amount===a&&x.src===NT_SRC&&Math.abs((x.t||0)-t)<=180000})}
+function ingestNotif(n,t,id){
+  var r=parseNotif(n);ntLog(n,r);
+  if(r.skip)return 'none';
+  if(ntNear(r.amount,t))return 'dup';
+  var date=localDay(t),c=r.mk&&merCat(r.mk),nm=(r.mk&&D.mname[r.mk])||r.mer;
+  if(c){D.tx.push({id:'ap'+id,type:'exp',date:date,amount:r.amount,cat:c,note:nm,memo:'',t:t,mer:r.mer,mk:r.mk,src:NT_SRC});return 'added'}
+  D.inbox.push({id:id,amount:r.amount,mer:r.mer,mk:r.mk,src:NT_SRC,date:date,t:t});return 'wait';
+}
+/* последние уведомления (только на этом устройстве, localStorage budget-nt) — видно, что пришло и как разобралось */
+function ntGet(){try{return JSON.parse(localStorage.getItem('budget-nt'))||[]}catch(e){return []}}
+function ntLog(n,r){try{var l=ntGet();l.push({t:Date.now(),x:String(n).slice(0,160),a:r.amount||0,m:r.skip?'':r.mer,s:r.skip||''});localStorage.setItem('budget-nt',JSON.stringify(l.slice(-8)))}catch(e){}}
 /* та же покупка другим чеком (Paynet + налоговый): сумма та же, время ±3 мин */
 function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src&&x.src!=='Apple Pay'&&x.amount===rc.amount&&Math.abs((x.t||0)-rc.t)<=180000}return D.tx.some(n)||D.inbox.some(n)}
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
@@ -233,6 +276,7 @@ function apSync(force){
     items.forEach(function(it){
       if(!it||!it.id)return;ids.push(it.id);if(seen[it.id])return;seen[it.id]=1;D.apSeen.push(it.id);
       var amt,mer,mk,t=+it.t||Date.now(),date=localDay(t),src='Apple Pay';
+      if(it.n){var sn=ingestNotif(it.n,t,it.id);if(sn==='added')added++;else if(sn==='wait')wait++;else if(sn==='dup')dup++;return}
       if(it.text){var st=ingestReceipt(it.text,t,it.id);if(st==='added')added++;else if(st==='wait')wait++;else if(st==='dup')dup++;return}
       amt=parseAmt(it.amount);mer=String(it.merchant||'').trim().slice(0,80);mk=normM(mer);if(!(amt>0))return;
       var c=amt>0&&merCat(mk),nm=(mk&&D.mname[mk])||mer;
@@ -776,7 +820,7 @@ function pgAdd(id,key){
 function viewInbox(){
   var l=D.inbox.slice().sort(function(a,b){return b.t-a.t});
   return '<div class="card inbox"><div class="label">Ждут категорию: '+l.length+'</div>'+l.map(function(x){
-    return '<div class="tx" data-act="inbox-open" data-id="'+esc(x.id)+'"><div class="cic">'+svgI(x.src&&x.src!=='Apple Pay'?'receipt':'store')+'</div><div class="tmid"><b>'+esc((x.mk&&D.mname[x.mk])||x.mer||'Без названия')+'</b><span>'+esc(x.src||'Apple Pay')+' · '+shortDate(x.date)+', '+hm(x.t)+'</span></div><div class="tamt">'+(x.amount?fmt(x.amount):'<span class="neg">сумма?</span>')+'</div></div>'}).join('')+'</div>';
+    return '<div class="tx" data-act="inbox-open" data-id="'+esc(x.id)+'"><div class="cic">'+svgI(x.src&&x.src!=='Apple Pay'&&x.src!==NT_SRC?'receipt':'store')+'</div><div class="tmid"><b>'+esc((x.mk&&D.mname[x.mk])||x.mer||'Без названия')+'</b><span>'+esc(x.src||'Apple Pay')+' · '+shortDate(x.date)+', '+hm(x.t)+'</span></div><div class="tamt">'+(x.amount?fmt(x.amount):'<span class="neg">сумма?</span>')+'</div></div>'}).join('')+'</div>';
 }
 function viewCal(r){
   var t=today(),first=r.from,last=r.to,off=wdi(first),n=diff(first,last)+1,cells='';
@@ -843,7 +887,7 @@ function viewEditor(){
     '<label class="frow"><span>Время</span><input type="time" data-e="time" value="'+esc(E.time||'')+'"></label>'+
     '<label class="frow"><span>Заметка</span><input data-e="note" value="'+esc(E.note)+'" placeholder="Например, Суши" autocomplete="off" enterkeyhint="done"></label>'+
     '<label class="frow"><span>Описание</span><input data-e="memo" value="'+esc(E.memo)+'" placeholder="Необязательно" autocomplete="off" enterkeyhint="done"></label></div>';
-  if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(isAnon(E.mk)?esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого '+(E.mk.indexOf('stir:')===0?'продавца':'терминала')+'.':(E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
+  if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(isAnon(E.mk)?esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого '+(E.mk.indexOf('stir:')===0?'продавца':'терминала')+'.':(E.src===NT_SRC?'Уведомление банка':E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
   if(E.del)h+='<div class="confirm"><b>Удалить операцию?</b><div class="btnrow mt"><button class="btn ghost" data-act="ed-del-no">Отмена</button><button class="btn" data-act="ed-del-yes" style="background:var(--neg);color:#fff">Удалить</button></div></div>';
   h+='<div class="edbtns">'+(E.id||E.inbox?'':'<button class="btn ghost" data-act="ed-save" data-val="more">Продолжить</button>')+'<button class="btn" data-act="ed-save">Сохранить</button></div>';
   h+='</div>';
@@ -1801,13 +1845,13 @@ function cardFreq(rg){
 }
 
 /* 12. как вносятся траты */
-function txSrc(x){if(x.src&&x.src!=='Apple Pay')return 'rc';if(x.mer||x.src==='Apple Pay')return 'ap';if(String(x.id).indexOf('mm:')===0)return 'mm';return 'hand'}
+function txSrc(x){if(x.src===NT_SRC)return 'nt';if(x.src&&x.src!=='Apple Pay')return 'rc';if(x.mer||x.src==='Apple Pay')return 'ap';if(String(x.id).indexOf('mm:')===0)return 'mm';return 'hand'}
 function cardSources(list){
   if(list.length<3)return '';
-  var S={ap:['Apple Pay','var(--s1)'],rc:['Чеки','var(--s4)'],hand:['Вручную','var(--s3)'],mm:['Из «Умного счёта»','var(--other)']},st={},tot=0;
+  var S={ap:['Apple Pay','var(--s1)'],nt:['Уведомления банка','var(--s2)'],rc:['Чеки','var(--s4)'],hand:['Вручную','var(--s3)'],mm:['Из «Умного счёта»','var(--other)']},st={},tot=0;
   list.forEach(function(x){var k=txSrc(x);if(!st[k])st[k]={n:0,s:0};st[k].n++;st[k].s+=x.amount;tot+=x.amount});
-  var keys=['ap','rc','hand','mm'].filter(function(k){return st[k]}),auto=(st.ap?st.ap.n:0)+(st.rc?st.rc.n:0);
-  return card('Как вносятся траты','Автоматически (Apple Pay и чеки) — <b style="color:var(--text)">'+pct(auto,list.length)+'%</b> покупок.',
+  var keys=['ap','nt','rc','hand','mm'].filter(function(k){return st[k]}),auto=(st.ap?st.ap.n:0)+(st.nt?st.nt.n:0)+(st.rc?st.rc.n:0);
+  return card('Как вносятся траты','Автоматически ('+(ANDROID?'уведомления банка':'Apple Pay')+' и чеки) — <b style="color:var(--text)">'+pct(auto,list.length)+'%</b> покупок.',
     '<div class="split mt" style="height:14px">'+keys.map(function(k){return '<i style="width:'+(st[k].n/list.length*100).toFixed(1)+'%;background:'+S[k][1]+'"></i>'}).join('')+'</div>'+
     '<div class="mt">'+keys.map(function(k){return '<div class="trow"><div class="tn"><b><i class="rdot" style="background:'+S[k][1]+'"></i>'+S[k][0]+'</b><span>'+st[k].n+' '+plural(st[k].n,'покупка','покупки','покупок')+' · '+pct(st[k].n,list.length)+'%</span></div><div class="tv">'+fmt(st[k].s)+'<span class="muted">'+pct(st[k].s,tot)+'% денег</span></div></div>'}).join('')+'</div>');
 }
@@ -1847,13 +1891,14 @@ function limitCard(){
 function viewAp(){
   var ap=D.ap,h=subTop(AP_T);
   h+=hereCard();
-  h+='<div class="card"><p class="small" style="margin-top:0">'+(ANDROID?'Ваш сервер Cloudflare нужен для синхронизации с компьютером и уведомлений. Автоматической записи оплат, как Apple Pay на iPhone, на Android нет — траты из чеков вносятся кнопкой «Чек» или через «Поделиться» → «Бюджет» (ниже). Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».':'Оплаты телефоном сами попадают в расходы: команда iPhone отправляет их на твой сервер Cloudflare, приложение забирает при открытии. Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».')+'</p>'+
+  h+='<div class="card"><p class="small" style="margin-top:0">'+(ANDROID?'Ваш сервер Cloudflare нужен для синхронизации с компьютером и уведомлений. Оплаты картой и Google Wallet записываются сами через приложение MacroDroid (ниже), чеки — кнопкой «Чек» или через «Поделиться» → «Бюджет». Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».':'Оплаты телефоном сами попадают в расходы: команда iPhone отправляет их на твой сервер Cloudflare, приложение забирает при открытии. Знакомый магазин записывается в свою последнюю категорию, новый — ждёт выбора вверху вкладки «Операции».')+'</p>'+
     '<p class="small">Статус: '+apStatus()+'</p>'+
     '<div class="label mt">Адрес сервера</div><input class="in wide mt" data-k="ap-url" value="'+esc(draft('ap-url',ap.url||''))+'" placeholder="https://budget-pay.имя.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">'+
     '<div class="btnrow mt"><button class="btn sm" data-act="ap-save">Сохранить</button>'+(apBase()?'<button class="btn sm ghost" data-act="ap-sync">Проверить</button>':'')+'</div>'+
     '<div class="label mt2">Ключ доступа</div><div class="row" style="border:0"><code class="key">'+esc(ap.key)+'</code></div>'+
     '<div class="btnrow"><button class="btn sm ghost" data-act="ap-copy">Скопировать</button><button class="btn sm ghost'+(UI.apKeyArm?' danger':'')+'" data-act="ap-newkey">'+(UI.apKeyArm?'Точно заменить?':'Новый ключ')+'</button></div>'+
     '<p class="small">'+(ANDROID?'Ключ защищает ваш сервер (заголовок X-Key).':'Ключ вставляется в команду iPhone (заголовок X-Key).')+' Никому его не показывай.</p></div>';
+  if(ANDROID||!TOUCH)h+=ntGuide();
   h+=rcGuide();
   h+=apGuide();
   return wrap(h);
@@ -1873,6 +1918,32 @@ function rcGuide(){
     st('По желанию — «Показать уведомление»','Текст «Чек скопирован — откройте Бюджет → кнопка Чек».')+
     st('Как пользоваться','Скриншот чека → нажмите на миниатюру → «Поделиться» → «В бюджет» → откройте «Мой бюджет» → «Операции» → кнопка «Чек» → «Вставить».')+
     '</ol><p class="small">У Paynet и оплат через агрегаторы в чеке нет названия магазина — он запоминается по терминалу или ИНН, название можно вписать в «Заметку». Один и тот же чек дважды не запишется.</p>';
+  return h+'</div>';
+}
+/* версия 17.10: автоввод оплат на Android — MacroDroid ловит уведомление банка / Google Wallet / СМС и шлёт его на сервер (POST /notif) */
+function ntUrl(){return apBase()+'/notif?key='+encodeURIComponent(D.ap.key)}
+function ntGuide(){
+  var on=!!(apBase()&&D.ap.key),log=ntGet(),open=UI.ntHelp!=null?UI.ntHelp:!log.length;
+  var h='<div class="card guide"><button class="navrow gtoggle" data-act="nt-help"><span><b>Оплаты картой и Google Wallet</b><span class="small">Приложение MacroDroid · ~5 минут'+(log.length?' · получено: '+log.length:'')+'</span></span>'+(open?I.down:I.r)+'</button>';
+  if(!open)return h+'</div>';
+  function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
+  h+='<p class="small">Банк (Uzum, TBC, Payme, Click, Humo, Uzcard…), Google Wallet или СМС присылают уведомление об оплате — MacroDroid пересылает его на ваш сервер, «Бюджет» достаёт сумму и магазин. Знакомый магазин записывается сам, новый ждёт категорию вверху «Операций». Приход денег, коды и отказы пропускаются.</p>';
+  if(!on)return h+'<p class="small"><b>Сначала подключите сервер</b> (карточка выше), потом вернитесь сюда.</p></div>';
+  h+='<div class="label mt">Адрес для MacroDroid (в нём ваш ключ — никому не показывайте)</div><div class="copyrow"><code style="word-break:break-all">'+esc(ntUrl())+'</code></div>'+
+    '<div class="btnrow"><button class="btn sm" data-act="nt-copy">Скопировать адрес</button><button class="btn sm ghost" data-act="nt-test">Отправить тест</button></div>';
+  h+='<ol class="steps">'+
+    st('Установите MacroDroid','Google Play → «MacroDroid» → «Установить». Бесплатной версии хватает (нужен 1 макрос).')+
+    st('«Добавить макрос»','Название — «Бюджет».')+
+    st('Триггер: «Уведомление»','Красный «+» → поиск «Уведомление» (Notification) → «Уведомление получено». Выберите «Выбрать приложения» и отметьте приложение банка, Google Wallet и «Сообщения» (если банк шлёт СМС). Содержимое — «Любое». Включите «Игнорировать постоянные» и «Предотвращать повторные срабатывания». MacroDroid попросит доступ к уведомлениям — разрешите.')+
+    st('Действие: «HTTP-запрос»','Синий «+» → поиск «HTTP» → «HTTP-запрос» (HTTP Request). Метод — <b>POST</b>. URL — вставьте скопированный адрес.')+
+    st('Тело запроса','Включите «Тело» (Content body), тип — <code>text/plain</code>. В тексте три строки, каждую вставьте кнопкой «…» (магический текст): «Название приложения», «Заголовок уведомления», «Текст уведомления». Должно получиться:<div class="copyrow"><code>{not_app_name}<br>{not_title}<br>{notification}</code></div>')+
+    st('Сохраните макрос','Галочка внизу. Ограничения не нужны.')+
+    st('Разрешите работу в фоне','Настройки телефона → Приложения → MacroDroid → Батарея → «Без ограничений». Иначе телефон может «усыпить» MacroDroid.')+
+    st('Проверка','Нажмите «Отправить тест» выше — через несколько секунд в «Операциях» появится тестовая оплата 1 000 сум (удалите её). Потом оплатите что-нибудь картой и откройте «Бюджет».')+
+    '</ol>';
+  if(log.length)h+='<div class="label mt2">Последние уведомления на этом устройстве</div>'+log.slice().reverse().map(function(x){
+    return '<div class="row" style="align-items:flex-start"><span style="min-width:0"><small>'+shortDate(localDay(x.t))+', '+hm(x.t)+' · '+(x.s?'<span class="neg">пропущено: '+esc(x.s)+'</span>':esc(x.m))+'</small><br><small class="muted" style="word-break:break-word">'+esc(x.x.replace(/\n/g,' · '))+'</small></span><b>'+(x.a?fmt(x.a):'—')+'</b></div>'}).join('')+
+    '<p class="small">Сумма или магазин разобрались неправильно? Исправьте операцию вручную — магазин и категория запомнятся.</p>';
   return h+'</div>';
 }
 /* Android: команды «В бюджет» нет — текст чека приходит через «Поделиться» (share_target в манифесте) или из буфера */
@@ -2318,6 +2389,12 @@ var A={
   'ap-save':function(){var u=String(draft('ap-url',D.ap.url||'')).trim();if(u&&!/^https:\/\/[^\s/]+/.test(u)){toast('Адрес должен начинаться с https://');return}D.ap.url=u;D.ap.err=null;D.ap.last=null;delete UI.d['ap-url'];persist();if(u){toast('Проверяю…');apSync(true)}else toast('Отключено')},
   'ap-sync':function(){toast('Проверяю…');apSync(true)},
   'rc-help':function(){UI.rcHelp=!(UI.rcHelp!=null?UI.rcHelp:!!apBase()&&!D.rcSeen.length)},
+  'nt-help':function(){UI.ntHelp=!(UI.ntHelp!=null?UI.ntHelp:!ntGet().length)},
+  'nt-copy':function(){var u=ntUrl();try{navigator.clipboard.writeText(u).then(function(){toast('Адрес скопирован')},function(){toast(u)})}catch(e){toast(u)}},
+  'nt-test':function(){UI.ntHelp=true;if(!navigator.onLine){toast('Нет интернета');return}toast('Отправляю…');
+    fetch(ntUrl(),{method:'POST',headers:{'Content-Type':'text/plain'},body:'Проверка\nТест Бюджета\nПокупка 1 000 UZS. Магазин: Тест Бюджета'}).then(function(r){
+      if(r.status===404)throw new Error('На сервере старый код — обновите его');if(r.status===401)throw new Error('Неверный ключ');if(!r.ok)throw new Error('Ошибка сервера '+r.status);
+      toast('Отправлено, забираю…');setTimeout(function(){apSync(true).then(function(){if(!UI.editor)render()})},800)}).catch(function(e){toast(e.message||'Нет связи с сервером')})},
   'ap-help':function(){UI.apHelp=!(UI.apHelp!=null?UI.apHelp:!apBase()||!D.ap.last)},
   'ap-copyurl':function(){var u=apBase()+'/add';try{navigator.clipboard.writeText(u).then(function(){toast('Адрес скопирован')},function(){toast(u)})}catch(e){toast(u)}},
   'ap-code':function(){

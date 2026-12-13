@@ -1,6 +1,6 @@
 // Офлайн-кэш: приложение открывается без интернета.
 // Новая версия ставится кнопкой «Обновить» в настройках (её показывает version.json).
-const CACHE = 'budget-v17.9';
+const CACHE = 'budget-v17.10';
 const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './sql-wasm.js', './sql-wasm.wasm'];
 
 self.addEventListener('install', e => {
@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.endsWith('/version.json')) return; // всегда из сети
   // запросы к серверу на том же адресе (приложение и сервер — один Worker): не кэшировать
-  if (req.headers.has('X-Key') || /^\/(list|summary|log|sync|push|add|ack|rekey)(\/|$)/.test(url.pathname)) return;
+  if (req.headers.has('X-Key') || /^\/(list|summary|log|sync|push|add|notif|ack|rekey)(\/|$)/.test(url.pathname)) return;
   e.respondWith(caches.open(CACHE).then(cache =>
     cache.match(req, { ignoreSearch: true }).then(cached => {
       const fresh = fetch(req, { cache: 'no-cache' }).then(res => {
