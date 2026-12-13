@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+.assetsignore
+wrangler.jsonc
+wrangler.toml
+node_modules
+.wrangler
+CLAUDE.md
+*.mmbak
+budget-*.json
+*.sqlite

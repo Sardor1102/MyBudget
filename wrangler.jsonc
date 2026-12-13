@@ -1,0 +1,13 @@
+// Один Cloudflare Worker = приложение + сервер (Apple Pay, чеки, синхронизация, виджет, уведомления).
+// Cloudflare → Workers & Pages → Create → Import a repository → этот репозиторий → Deploy.
+// Файлы приложения отдаются как статические (assets), всё остальное (/sync, /list, /add …) — worker/worker.js.
+// Хранилище KV с привязкой QUEUE Cloudflare создаёт сам при первом деплое (id указывать не нужно).
+{
+  "name": "mybudget",
+  "main": "worker/worker.js",
+  "compatibility_date": "2025-11-01",
+  "assets": { "directory": "." },
+  "kv_namespaces": [{ "binding": "QUEUE" }],
+  "triggers": { "crons": ["0 * * * *"] },
+  "observability": { "enabled": true }
+}
