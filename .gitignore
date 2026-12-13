@@ -3,3 +3,7 @@
 budget-*.json
 *.sqlite
 .DS_Store
+
+# служебные файлы wrangler dev
+.wrangler/
+node_modules/
