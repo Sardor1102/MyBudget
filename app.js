@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.11'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.12'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -405,6 +405,9 @@ function renderLock(){
 function mStart(y,m,sd){return ds(y,m,Math.min(sd,dim(y,m)))}
 function nextStartAfter(date,sd){var p=P(date);var c=mStart(p.y,p.m,sd);if(c>date)return c;return p.m===12?mStart(p.y+1,1,sd):mStart(p.y,p.m+1,sd)}
 function monthPeriodFor(date,sd){var p=P(date);var st=mStart(p.y,p.m,sd);if(st>date)st=p.m===1?mStart(p.y-1,12,sd):mStart(p.y,p.m-1,sd);return{start:st,end:addDays(nextStartAfter(st,sd),-1)}}
+function weekPeriodFor(date){var s=weekStart(date);return{start:s,end:addDays(s,6)}}
+function autoMode(st){return !!st&&(st.mode==='month'||st.mode==='week')}
+function autoPeriodFor(date,st){return st.mode==='week'?weekPeriodFor(date):monthPeriodFor(date,st.startDay||12)}
 function dayLim(L,N,i){return Math.round(L*(i+1)/N)-Math.round(L*i/N)}
 function entered(date){return !!(C.byDate[date]&&C.byDate[date].length)||!!D.zero[date]}
 function limitSpent(date){var s=0;(C.byDate[date]||[]).forEach(function(t){if(t.type==='exp'&&counts(t.cat))s+=t.amount});return s}
@@ -419,15 +422,15 @@ function compute(){
 }
 function locate(all,t){for(var i=0;i<all.length;i++)if(all[i].start<=t&&t<=all[i].end)return{cur:all[i]};if(!all.length)return{};if(t>all[all.length-1].end)return{ended:all[all.length-1]};return{upcoming:all[0]}}
 function reconcile(){
-  var st=D.limit;if(!st||st.mode!=='month')return false;
+  var st=D.limit;if(!autoMode(st))return false;
   var last=st.periods[st.periods.length-1],t=today(),ch=false,g=0;
-  while(t>last.end&&g++<120){var s=addDays(last.end,1);last={start:s,end:addDays(nextStartAfter(s,st.startDay||1),-1),limit:last.limit};st.periods.push(last);ch=true}
+  while(t>last.end&&g++<120){var s=addDays(last.end,1);last={start:s,end:st.mode==='week'?addDays(weekStart(s),6):addDays(nextStartAfter(s,st.startDay||1),-1),limit:last.limit};st.periods.push(last);ch=true}
   if(ch)persist();return ch;
 }
-/* month mode: fit the current period to startDay right away (neighbours are trimmed) */
+/* month/week mode: fit the current period to startDay / Mon–Sun right away (neighbours are trimmed) */
 function realign(){
-  var st=D.limit;if(!st||st.mode!=='month')return null;
-  var t=today(),per=monthPeriodFor(t,st.startDay||12),ps=st.periods,ci=ps.length-1;
+  var st=D.limit;if(!autoMode(st))return null;
+  var t=today(),per=autoPeriodFor(t,st),ps=st.periods,ci=ps.length-1;
   for(var i=0;i<ps.length;i++)if(ps[i].start<=t&&t<=ps[i].end){ci=i;break}
   var cur=ps[ci];ps.splice(ci+1);
   while(ci>0&&ps[ci-1].start>=per.start){ps.splice(ci-1,1);ci--}
@@ -933,11 +936,13 @@ function viewLimit(){
 }
 function viewLimitSetup(){
   var mode=draft('ob-mode','month'),sign=draft('ob-sign','+'),t=today();
+  var wk=weekPeriodFor(t);
   var per=mode==='month'?'<div class="row"><span>Месяц начинается с числа</span><input class="in xs" data-k="ob-day" inputmode="numeric" value="'+esc(draft('ob-day','12'))+'"></div>'
+    :mode==='week'?'<p class="small">Неделя — с понедельника по воскресенье. Эта неделя: '+range(wk)+'. Каждый понедельник начнётся новая — с той же суммой, остаток или недостаток перейдёт дальше.</p>'
     :'<div class="row"><span>Начало</span><input class="in" type="date" data-k="ob-start" value="'+draft('ob-start',t)+'"></div><div class="row"><span>Конец</span><input class="in" type="date" data-k="ob-end" value="'+draft('ob-end',addDays(t,29))+'"></div>';
-  return '<div class="card"><div class="label">Сумма на период</div>'+
+  return '<div class="card"><div class="label">'+(mode==='week'?'Сумма на неделю':'Сумма на период')+'</div>'+
     '<div class="row" style="border:0"><input class="in wide" data-k="ob-limit" data-money inputmode="numeric" placeholder="2 500 000" value="'+money('ob-limit')+'"></div>'+
-    '<div class="label mt">Период</div><div class="seg mt">'+seg('dseg','month','Месяц',mode,' data-key="ob-mode"')+seg('dseg','custom','Свои даты',mode,' data-key="ob-mode"')+'</div>'+per+
+    '<div class="label mt">Период</div><div class="seg mt">'+seg('dseg','month','Месяц',mode,' data-key="ob-mode"')+seg('dseg','week','Неделя',mode,' data-key="ob-mode"')+seg('dseg','custom','Свои даты',mode,' data-key="ob-mode"')+'</div>'+per+
     '<button class="btn block mt2" data-act="limit-start">Начать</button></div>';
 }
 function backupNag(){
@@ -1880,13 +1885,14 @@ function subTop(title){return '<div class="topbar" style="justify-content:flex-s
 function apStatus(){var ap=D.ap;return !apBase()?'Не подключено':ap.err?'<span class="neg">Ошибка: '+esc(ap.err)+'</span>':ap.last?'<span class="pos">Подключено</span> · проверено '+(localDay(ap.last)===today()?'сегодня':shortDate(localDay(ap.last)))+' в '+hm(ap.last):'Ещё не проверено'}
 function limitCard(){
   var st=D.limit,all=compute(),loc=locate(all,today()),p=loc.cur||loc.ended||all[all.length-1],mode=draft('lim-mode',st.mode);
-  var tail=st.mode==='month'?'следующий начнётся '+shortDate(addDays(p.end,1)):'после '+shortDate(p.end)+' новый период задашь на вкладке «Лимит»';
+  var tail=autoMode(st)?'следующий начнётся '+shortDate(addDays(p.end,1)):'после '+shortDate(p.end)+' новый период задашь на вкладке «Лимит»';
   function opt(m,inner){return '<div class="opt'+(mode===m?' on':'')+'" data-opt="'+m+'"><button class="radio" data-act="lim-mode" data-val="'+m+'" aria-label="Выбрать"><i></i></button><div class="optb">'+inner+'</div></div>'}
   return '<div class="card"><h3>Лимит</h3>'+
     '<div class="limhead"><b>'+range(p)+'</b> · '+p.N+' '+plural(p.N,'день','дня','дней')+'<span class="small">≈ '+fmt(p.limit/p.N)+' сум в день · '+tail+'</span></div>'+
     '<div class="row"><span>Сумма на период</span><input class="in" data-k="lim-sum" data-money inputmode="numeric" value="'+money('lim-sum',p.limit)+'"></div>'+
     '<div class="label mt2">Период</div>'+
     opt('month','<span data-act="lim-mode" data-val="month">Каждый месяц с</span><input class="in xs" data-mode="month" data-k="lim-day" inputmode="numeric" maxlength="2" value="'+esc(draft('lim-day',String(st.startDay||12)))+'"><span data-act="lim-mode" data-val="month">числа</span>')+
+    opt('week','<span data-act="lim-mode" data-val="week">Каждую неделю, с понедельника по воскресенье</span>')+
     opt('custom','<span data-act="lim-mode" data-val="custom">Свои даты</span><span class="dates"><label>с <input class="in dt" type="date" data-mode="custom" data-k="lim-start" value="'+draft('lim-start',p.start)+'"></label><label>по <input class="in dt" type="date" data-mode="custom" data-k="lim-end" value="'+draft('lim-end',p.end)+'"></label></span>')+
     '<button class="btn block mt2" data-act="lim-save">Сохранить</button><p class="small">Лимит на день и остатки пересчитаются за весь текущий период.</p></div>';
 }
@@ -2450,6 +2456,7 @@ var A={
     var L=+digits(UI.d['ob-limit']);if(!L){toast('Введи сумму на период');return}
     var mode=draft('ob-mode','month'),t=today(),sd=12,per;
     if(mode==='month'){sd=Math.min(31,Math.max(1,parseInt(digits(draft('ob-day','12')),10)||12));per=monthPeriodFor(t,sd)}
+    else if(mode==='week')per=weekPeriodFor(t);
     else{var s=draft('ob-start',t),e=draft('ob-end',addDays(t,29));if(!isDate(s)||!isDate(e)||e<s){toast('Проверь даты');return}per={start:s,end:e}}
     var carry=(+digits(UI.d['ob-carry'])||0)*(draft('ob-sign','+')==='-'?-1:1);
     D.limit={mode:mode,startDay:sd,initialCarry:carry,periods:[{start:per.start,end:per.end,limit:L}]};UI.d={};persist();
@@ -2468,6 +2475,9 @@ var A={
       var n=parseInt(digits(draft('lim-day',String(st.startDay||12))),10);if(!(n>=1&&n<=31)){toast('Число месяца — от 1 до 31');return}
       var cur=sp;if(st.mode!=='month'||st.startDay!==n){st.mode='month';st.startDay=n;cur=realign()}
       cur.limit=L;
+    }else if(mode==='week'){
+      var cw=sp;if(st.mode!=='week'){st.mode='week';cw=realign()}
+      cw.limit=L;
     }else{
       var a=draft('lim-start',sp.start),b=draft('lim-end',sp.end),prev=ps[i-1],next=ps[i+1];
       if(!isDate(a)||!isDate(b)||b<a){toast('Проверь даты: конец не раньше начала');return}
