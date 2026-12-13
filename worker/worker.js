@@ -5,6 +5,8 @@
 //   POST /add   — команда iPhone присылает платёж {amount, merchant}
 //                 или текст чека Payme / Paynet {text} (разбирает приложение); можно и простым текстом.
 //                 Ключ — заголовок X-Key или ?key= в адресе.
+//   POST /notif — Android (MacroDroid): текст уведомления банка / Google Wallet / СМС простым текстом
+//                 (строки: приложение, заголовок, текст) или {app, title, text}; разбирает приложение.
 //   GET  /list  — приложение забирает платежи
 //   POST /ack   — приложение подтверждает {ids:[...]}, записи удаляются
 //   POST /rekey — замена ключа {key: новый} (с текущим ключом в X-Key)
@@ -172,6 +174,15 @@ export default {
       await log(env, { ev: 'add', kind: item.text ? 'чек' : 'apple pay', len: item.text ? item.text.length : 0, sum: item.text ? receiptAmt(item.text) : amt(item.amount) });
       return json({ ok: true, id });
     }
+    if (url.pathname === '/notif' && req.method === 'POST') {
+      const b = await body(req);
+      const n = (b.app || b.title ? [b.app, b.title, b.text].map(x => String(x ?? '').trim()).join('\n') : String(b.text ?? '')).trim().slice(0, 2000);
+      if (!n) { await log(env, { ev: 'notif-empty', note: 'пустой текст' }); return json({ error: 'empty' }, 400); }
+      const t = Date.now(), id = 'n' + t.toString(36) + crypto.randomUUID().slice(0, 6);
+      await env.QUEUE.put('tx:' + id, JSON.stringify({ id, t, n }), { expirationTtl: 60 * 60 * 24 * 30 });
+      await log(env, { ev: 'notif', len: n.length, sum: receiptAmt(n) });
+      return json({ ok: true, id });
+    }
     if (url.pathname === '/summary' && req.method === 'POST') {
       const text = await req.text();
       if (text.length > 8000) return json({ error: 'too big' }, 413);
@@ -185,7 +196,7 @@ export default {
       const list = await env.QUEUE.list({ prefix: 'tx:' });
       const items = (await Promise.all(list.keys.map(k => env.QUEUE.get(k.name, 'json')))).filter(Boolean);
       const fresh = items.filter(it => it.t > (sum.t || 0));
-      const a = it => amt(it.amount) || (it.text ? receiptAmt(it.text) : 0);
+      const a = it => amt(it.amount) || (it.text || it.n ? receiptAmt(it.text || it.n) : 0);
       sum.pend = { n: fresh.length, sum: fresh.reduce((s, it) => s + a(it), 0), items: fresh.map(it => ({ t: it.t, a: a(it) })) };
       return json(sum);
     }
