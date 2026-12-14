@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.14'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.15'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -217,7 +217,12 @@ function ingestReceipt(text,t0,id){
 var NT_SRC='Уведомление';
 function ntNum(s){s=String(s).replace(/\s+/g,'');if(/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s))s=s.replace(/,/g,'');s=s.replace(/[.,]\d{1,2}$/,'');return +s.replace(/\D/g,'')||0}
 function parseNotif(text){
-  var L=String(text||'').replace(/\r/g,'').replace(/[   ]/g,' ').split('\n').map(function(x){return x.trim()}),app=L[0]||'',title=L[1]||'',body=L.slice(2).join(' ').trim();
+  var raw=String(text||''),r0={src:NT_SRC,app:''};
+  /* магический текст MacroDroid не подставился: запуск «Тест» в самом MacroDroid (данных уведомления нет) или переменные вписаны вручную */
+  raw=raw.replace(/[{\[](?:not_[a-z_]+|notification)[}\]]/gi,function(){r0.tpl=1;return '\n'});if(r0.tpl)raw=raw.replace(/\n{2,}/g,'\n').replace(/^\n|\n$/g,'');
+  if(r0.tpl&&!raw.trim()){r0.skip='тест MacroDroid без уведомления';return r0}
+  var L=raw.replace(/\r/g,'').replace(/[   ]/g,' ').split('\n').map(function(x){return x.trim()}),app=L[0]||'',title=L[1]||'',body=L.slice(2).join(' ').trim();
+  if(L.length<3){body=L.join(' ').trim();app=title=''}  /* одна-две строки: ищем сумму и магазин во всём тексте */
   var all=(title+' \n '+body),low=all.toLowerCase(),r={src:NT_SRC,app:app};
   /* приход денег, коды, отказы — не расход */
   if(/зачисл|поступ|пополн|получен|вам перев|возврат|popolnen|zachislen|postuplen|kirim|tushdi|to.?ldiril|qabul qil|credited|received|refund|top.?up/.test(low)&&!/оплат|покупк|списан|oplata|pokupka|spisan|xarid|to.?lov|purchase|payment|paid|spent/.test(low)){r.skip='приход';return r}
@@ -1964,12 +1969,12 @@ function ntGuide(){
   h+='<ol class="steps">'+
     st('Установите MacroDroid','Google Play → «MacroDroid» → «Установить». Бесплатной версии хватает (нужен 1 макрос).')+
     st('«Добавить макрос»','Название — «Бюджет».')+
-    st('Триггер: «Уведомление»','Красный «+» → поиск «Уведомление» (Notification) → «Уведомление получено». Выберите «Выбрать приложения» и отметьте приложение банка, Google Wallet и «Сообщения» (если банк шлёт СМС). Содержимое — «Любое». Включите «Игнорировать постоянные» и «Предотвращать повторные срабатывания». MacroDroid попросит доступ к уведомлениям — разрешите.')+
+    st('Триггер: «Уведомление»','Красный «+» → поиск «Уведомление» (Notification) → «Уведомление получено». Выберите «Выбрать приложения» и отметьте приложение банка, Google Wallet и «Сообщения» (если банк шлёт СМС). Содержимое — «Любое». Включите «Игнорировать постоянные» и «Предотвращать повторные срабатывания». MacroDroid попросит доступ к уведомлениям — разрешите.<div class="mt">Не знаете, какое приложение присылает оплату? Выберите «Любое приложение», а в содержимом — «Содержит» и впишите <code>UZS</code> (или <code>сум</code>, как пишет ваш банк).</div>')+
     st('Действие: «HTTP-запрос»','Синий «+» → поиск «HTTP» → «HTTP-запрос» (HTTP Request). Метод — <b>POST</b>. URL — вставьте скопированный адрес.')+
-    st('Тело запроса','Включите «Тело» (Content body), тип — <code>text/plain</code>. В тексте три строки, каждую вставьте кнопкой «…» (магический текст): «Название приложения», «Заголовок уведомления», «Текст уведомления». Должно получиться:<div class="copyrow"><code>{not_app_name}<br>{not_title}<br>{notification}</code></div>')+
+    st('Тело запроса','Включите «Тело» (Content body), тип — <code>text/plain</code>. В тексте три строки, каждую вставьте кнопкой «…» (магический текст): «Название приложения», «Заголовок уведомления», «Текст уведомления». Должно получиться три строки (после каждой — Enter):<div class="copyrow"><code>{not_app_name}<br>{not_title}<br>{notification}</code></div><div class="mt">Кнопка «Тест» в самом MacroDroid отправляет пустой шаблон без данных уведомления — в списке ниже он будет «пропущен», это нормально.</div>')+
     st('Сохраните макрос','Галочка внизу. Ограничения не нужны.')+
     st('Разрешите работу в фоне','Настройки телефона → Приложения → MacroDroid → Батарея → «Без ограничений». Иначе телефон может «усыпить» MacroDroid.')+
-    st('Проверка','Нажмите «Отправить тест» выше — через несколько секунд в «Операциях» появится тестовая оплата 1 000 сум (удалите её). Потом оплатите что-нибудь картой и откройте «Бюджет».')+
+    st('Проверка','Нажмите «Отправить тест» выше — через несколько секунд в «Операциях» появится тестовая оплата 1 000 сум (удалите её). Потом оплатите что-нибудь картой и откройте «Бюджет».<div class="mt">Не пришло? MacroDroid → ☰ → «Системный журнал»: после оплаты там должен быть запуск макроса <b>без</b> слов «TESTING MACRO». Если его нет — MacroDroid не видит уведомление: проверьте доступ к уведомлениям и выбранное приложение в триггере.</div>')+
     '</ol>';
   if(log.length)h+='<div class="label mt2">Последние уведомления на этом устройстве</div>'+log.slice().reverse().map(function(x){
     return '<div class="row" style="align-items:flex-start"><span style="min-width:0"><small>'+shortDate(localDay(x.t))+', '+hm(x.t)+' · '+(x.s?'<span class="neg">пропущено: '+esc(x.s)+'</span>':esc(x.m))+'</small><br><small class="muted" style="word-break:break-word">'+esc(x.x.replace(/\n/g,' · '))+'</small></span><b>'+(x.a?fmt(x.a):'—')+'</b></div>'}).join('')+
