@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.15'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.16'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -222,7 +222,9 @@ function parseNotif(text){
   raw=raw.replace(/[{\[](?:not_[a-z_]+|notification)[}\]]/gi,function(){r0.tpl=1;return '\n'});if(r0.tpl)raw=raw.replace(/\n{2,}/g,'\n').replace(/^\n|\n$/g,'');
   if(r0.tpl&&!raw.trim()){r0.skip='тест MacroDroid без уведомления';return r0}
   var L=raw.replace(/\r/g,'').replace(/[   ]/g,' ').split('\n').map(function(x){return x.trim()}),app=L[0]||'',title=L[1]||'',body=L.slice(2).join(' ').trim();
-  if(L.length<3){body=L.join(' ').trim();app=title=''}  /* одна-две строки: ищем сумму и магазин во всём тексте */
+  if(L.length<3){body=L.join(' ').trim();app=title='';  /* одна-две строки (строки тела склеились): ищем сумму и магазин во всём тексте */
+    var ap0=body.match(/^(google\s*(?:кошел[её]к|wallet|pay)|humo\s*pay|uzum\s*(?:market|bank)?|alliance\s*pay|payme|click|paynet|tbc\s*(?:uz|bank)?|kapitalbank|anorbank|sqb\s*mobile|сообщения|messages)/i);
+    if(ap0){app=ap0[1];body=body.slice(ap0[0].length).trim()}}
   var all=(title+' \n '+body),low=all.toLowerCase(),r={src:NT_SRC,app:app};
   /* приход денег, коды, отказы — не расход */
   if(/зачисл|поступ|пополн|получен|вам перев|возврат|popolnen|zachislen|postuplen|kirim|tushdi|to.?ldiril|qabul qil|credited|received|refund|top.?up/.test(low)&&!/оплат|покупк|списан|oplata|pokupka|spisan|xarid|to.?lov|purchase|payment|paid|spent/.test(low)){r.skip='приход';return r}
@@ -242,7 +244,7 @@ function parseNotif(text){
   function first(x){var v='';String(x||'').replace(new RegExp(NUM+'\\s*'+CUR+'|'+CUR+'\\s*'+NUM,'gi'),' ; ').split(/[;,|•>]|\.\s|\s[-–—]\s/).some(function(p){v=ok(p.replace(/^\s*(?:в|во|at|in|da|на)\s+/i,''));return !!v});return v}
   var mer='',lb=all.match(/(?:магазин|мерчант|продавец|место|получатель|merchant|mesto|magazin|sotuvchi|savdo nuqtasi|do.?kon|qabul qiluvchi)\s*[:\-]\s*([^\n;,|]{2,60})/i);
   if(lb)mer=first(lb[1]);
-  if(!mer){var op=all.match(/(?:оплата|покупка|pokupka|oplata|списание|spisanie|xarid|to.?lov|purchase|payment)\s*(?:в|at|:|-|—)?\s*([^\n|]{2,140})/i);if(op)mer=first(op[1])}
+  if(!mer){var op=all.match(/(?:оплата|покупка|платеж|платёж|pokupka|oplata|списание|spisanie|xarid|to.?lov|purchase|payment)\s*(?:в|at|:|-|—)?\s*([^\n|]{2,140})/i);if(op)mer=first(op[1])}
   if(!mer&&title&&clean(title).toLowerCase()!==clean(app).toLowerCase())mer=ok(title);
   if(!mer)mer=first(body);
   r.mer=mer||app||NT_SRC;r.mk=mer?normM(mer)||null:null;
