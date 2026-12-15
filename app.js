@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.16'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -268,9 +268,12 @@ function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
 /* версия 17.9: приложение и сервер — один Worker (wrangler.jsonc). Если адрес сервера не задан, проверяем, не отвечает ли сервер на этом же сайте */
 var HERE=null;
-function hereProbe(){if(HERE!==null||apBase()||!/^https?:$/.test(location.protocol))return;HERE=false;
+function hereProbe(){if(HERE!==null||apBase()===location.origin||!/^https?:$/.test(location.protocol))return;HERE=false;
   fetch(location.origin+'/sync/ver',{cache:'no-store'}).then(function(r){return r.status===401?r.json():null}).then(function(j){if(j&&j.error==='key'){HERE=location.origin;if(!UI.editor)render()}}).catch(function(){})}
-function hereCard(){hereProbe();if(!HERE||apBase())return '';return '<div class="card"><h3>Сервер уже есть на этом сайте</h3><p class="small">Приложение открыто с вашего сервера Cloudflare ('+esc(HERE.replace(/^https?:\/\//,''))+'). Отдельный адрес вводить не нужно.</p><button class="btn block mt" data-act="ap-here">Подключить этот сервер</button></div>'}
+function hereCard(){hereProbe();if(!HERE||apBase()===HERE)return '';var other=apBase();if(other&&!D.ap.err&&!(SY&&SY.err))return '';return '<div class="card"><h3>Сервер уже есть на этом сайте</h3><p class="small">Приложение открыто с вашего сервера Cloudflare ('+esc(HERE.replace(/^https?:\/\//,''))+').'+(other?' Сейчас в настройках другой адрес — <b>'+esc(other.replace(/^https?:\/\//,''))+'</b>, и он не отвечает как сервер.':' Отдельный адрес вводить не нужно.')+'</p><button class="btn block mt" data-act="ap-here">'+(other?'Переключиться на этот сервер':'Подключить этот сервер')+'</button></div>'}
+function netErr(e){return !!e&&e.name==='TypeError'&&/fetch|network|load failed|сет/i.test(e.message||'')}
+function appErr(e){try{console.error(e)}catch(x){}return 'Ошибка приложения: '+String(e&&e.message||e).slice(0,90)}
+function isJson(r){return /json/i.test(r.headers.get('content-type')||'')}
 function apHere(){if(!HERE)return Promise.resolve();D.ap.url=HERE;D.ap.err=null;D.ap.last=null;delete UI.d['ap-url'];persist();return apSync(true)}
 var apBusy=false,apT=0;
 function apSync(force){
@@ -278,7 +281,7 @@ function apSync(force){
   if(!force&&Date.now()-apT<30000)return Promise.resolve();
   apBusy=true;apT=Date.now();var base=apBase(),key=D.ap.key;
   return fetch(base+'/list',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){
-    if(r.status===401)throw new Error('Неверный ключ');if(!r.ok)throw new Error('Ошибка сервера '+r.status);return r.json();
+    if(r.status===401)throw new Error('Неверный ключ');if(!r.ok)throw new Error('Ошибка сервера '+r.status);if(!isJson(r))throw new Error('По этому адресу сайт, а не сервер');return r.json();
   }).then(function(j){
     var items=(j&&j.items||[]).sort(function(a,b){return a.t-b.t}),seen={},rcSeen={},ids=[],added=0,wait=0,dup=0;
     D.apSeen.forEach(function(id){seen[id]=1});
@@ -298,7 +301,7 @@ function apSync(force){
     if((added||wait)&&!UI.lock)toast('Оплаты: '+(added?'добавлено '+added:'')+(added&&wait?', ':'')+(wait?'ждут категорию '+wait:''));
     if(!UI.editor)render();
     if(ids.length)return fetch(base+'/ack',{method:'POST',headers:{'X-Key':key,'Content-Type':'application/json'},body:JSON.stringify({ids:ids})}).catch(function(){});
-  }).catch(function(e){D.ap.err=(e&&e.message&&/ключ|сервер/.test(e.message))?e.message:'Нет связи с сервером';if(force&&!UI.editor)render()})
+  }).catch(function(e){var m=e&&e.message||'';D.ap.err=/ключ|сервер|сайт/.test(m)?m:!navigator.onLine?'Нет интернета':netErr(e)?'Нет связи с сервером':appErr(e);if(force&&!UI.editor)render()})
   .then(function(){apBusy=false});
 }
 
@@ -1745,9 +1748,9 @@ async function syDec(blob){
   return JSON.parse(new TextDecoder().decode(pt));
 }
 function syFetch(path,opt){opt=opt||{};opt.headers=opt.headers||{};opt.headers['X-Key']=D.ap.key;opt.cache='no-store';
-  return fetch(apBase()+path,opt).then(function(r){if(r.status===401)throw new Error('key');if(r.status===404)throw new Error('old');if(!r.ok&&r.status!==409)throw new Error('http '+r.status);return r.json().then(function(j){j._s=r.status;return j})})}
+  return fetch(apBase()+path,opt).then(function(r){if(r.status===401)throw new Error('key');if(r.status===404)throw new Error('old');if(!r.ok&&r.status!==409)throw new Error('http '+r.status);if(!isJson(r))throw new Error('notserver');return r.json().then(function(j){j._s=r.status;return j})})}
 function sySoon(ms){clearTimeout(syT);syT=setTimeout(function(){syncNow()},ms==null?3000:ms)}
-function syErrText(e){var m=e&&e.message;return m==='key'?'Сервер не принял ключ':m==='old'?'old':m==='wrongkey'?'wrongkey':!navigator.onLine?'Нет интернета':'Нет связи с сервером'}
+function syErrText(e){var m=e&&e.message;return m==='notserver'?'По адресу сервера открывается сайт, а не сервер':/^http \d+$/.test(m||'')?'Ошибка сервера '+m.slice(5):m==='key'?'Сервер не принял ключ':m==='old'?'old':m==='wrongkey'?'wrongkey':!navigator.onLine?'Нет интернета':netErr(e)?'Нет связи с сервером':appErr(e)}
 /* одна синхронизация: забрать версию, при изменении — скачать, объединить, отправить объединённое */
 async function syncNow(opt){
   opt=opt||{};if(!syOn()||SYB||!navigator.onLine)return;SYB=true;var changed=false;
@@ -1776,7 +1779,7 @@ function syParse(s){s=String(s||'').trim().replace(/\s+/g,'');var m=s.match(/BDG
 function syStatus(){if(!SY||!SY.ek)return 'Выключена — телефон и компьютер не связаны';if(SY.err)return '<span class="neg">'+(SY.err==='old'?'Нужно обновить сервер':SY.err==='wrongkey'?'Другой код шифрования':esc(SY.err))+'</span>';return '<span class="pos">Включена</span>'+(SY.last?' · '+(localDay(SY.last)===today()?'сегодня':shortDate(localDay(SY.last)))+' в '+hm(SY.last):'')}
 function viewSync(){
   var h=subTop('Синхронизация'),on=SY&&SY.ek;
-  if(!on)hereProbe();
+  hereProbe();if(on)h+=hereCard();
   h+='<div class="card"><p class="small" style="margin-top:0">Одни и те же данные на телефоне и компьютере. Изменения с обоих устройств объединяются: добавленное на одном появляется на другом, удалённое — удаляется. Если одну операцию изменили на двух устройствах, остаётся последняя правка.</p>'+
     '<p class="small">Данные хранятся на вашем сервере Cloudflare ('+(ANDROID?'вашем':'том же, что для Apple Pay')+') <b>в зашифрованном виде</b>: ключ шифрования есть только на ваших устройствах, сервер и Cloudflare прочитать данные не могут. Пароль приложения у каждого устройства свой.</p></div>';
   if(on){
@@ -2520,7 +2523,7 @@ var A={
     persist();var np=compute(),nl=locate(np,today()),q=nl.cur||nl.ended||np[np.length-1];toast('Сохранено: '+range(q));
   },
   'set-back':function(){UI.setView=null;window.scrollTo(0,0)},
-  'ap-here':function(){toast('Подключаю…');apHere().then(function(){render();toast(D.ap.err?'Сервер: '+D.ap.err:'Сервер подключён')})},
+  'ap-here':function(){toast('Подключаю…');apHere().then(function(){if(SY&&SY.ek){SY.err=null;SY.dirty=true;sySave();syncNow({force:true})}render();toast(D.ap.err?'Сервер: '+D.ap.err:'Сервер подключён')})},
   'open-ap':function(){UI.setView='ap';window.scrollTo(0,0)},
   'open-sync':function(){UI.setView='sync';UI.syShow=false;UI.syOffArm=false;window.scrollTo(0,0);syncNow()},
   'sy-start':function(){if(!apBase()&&HERE){toast('Подключаю сервер…');apHere().then(function(){if(D.ap.err){render();toast('Сервер: '+D.ap.err);return}A['sy-start']();render()});return}var a=new Uint8Array(32);crypto.getRandomValues(a);SY={ek:u8b64(a),v:0,dirty:true};sySave();syncNow({force:true});toast('Синхронизация включена')},
