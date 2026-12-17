@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.1'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -217,7 +217,8 @@ function ingestReceipt(text,t0,id){
 var NT_SRC='Уведомление';
 function ntNum(s){s=String(s).replace(/\s+/g,'');if(/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s))s=s.replace(/,/g,'');s=s.replace(/[.,]\d{1,2}$/,'');return +s.replace(/\D/g,'')||0}
 function parseNotif(text){
-  var raw=String(text||''),r0={src:NT_SRC,app:''};
+  /* невидимые знаки (направление текста, мягкий перенос, нулевой ширины) убираем, все виды пробелов — в обычный */
+  var raw=String(text||'').replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\t]/g,' ').replace(/[\u2212\u2012-\u2015]/g,'-'),r0={src:NT_SRC,app:''};
   /* магический текст MacroDroid не подставился: запуск «Тест» в самом MacroDroid (данных уведомления нет) или переменные вписаны вручную */
   raw=raw.replace(/[{\[](?:not_[a-z_]+|notification)[}\]]/gi,function(){r0.tpl=1;return '\n'});if(r0.tpl)raw=raw.replace(/\n{2,}/g,'\n').replace(/^\n|\n$/g,'');
   if(r0.tpl&&!raw.trim()){r0.skip='тест MacroDroid без уведомления';return r0}
@@ -253,7 +254,7 @@ function parseNotif(text){
 /* одна покупка пришла и СМС, и уведомлением банка: та же сумма в пределах 3 минут */
 function ntNear(a,t){return D.tx.concat(D.inbox).some(function(x){return x.amount===a&&x.src===NT_SRC&&Math.abs((x.t||0)-t)<=180000})}
 function ingestNotif(n,t,id){
-  var r=parseNotif(n);ntLog(n,r);
+  var r=parseNotif(n);ntLog(n,r,t);
   if(r.skip)return 'none';
   if(ntNear(r.amount,t))return 'dup';
   var date=localDay(t),c=r.mk&&merCat(r.mk),nm=(r.mk&&D.mname[r.mk])||r.mer;
@@ -262,7 +263,7 @@ function ingestNotif(n,t,id){
 }
 /* последние уведомления (только на этом устройстве, localStorage budget-nt) — видно, что пришло и как разобралось */
 function ntGet(){try{return JSON.parse(localStorage.getItem('budget-nt'))||[]}catch(e){return []}}
-function ntLog(n,r){try{var l=ntGet();l.push({t:Date.now(),x:String(n).slice(0,160),a:r.amount||0,m:r.skip?'':r.mer,s:r.skip||''});localStorage.setItem('budget-nt',JSON.stringify(l.slice(-8)))}catch(e){}}
+function ntLog(n,r,t0){try{var l=ntGet();l.push({t:Date.now(),t0:t0||Date.now(),x:String(n).slice(0,800),a:r.amount||0,m:r.skip?'':r.mer,s:r.skip||''});localStorage.setItem('budget-nt',JSON.stringify(l.slice(-8)))}catch(e){}}
 /* та же покупка другим чеком (Paynet + налоговый): сумма та же, время ±3 мин */
 function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src&&x.src!=='Apple Pay'&&x.amount===rc.amount&&Math.abs((x.t||0)-rc.t)<=180000}return D.tx.some(n)||D.inbox.some(n)}
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
@@ -280,7 +281,7 @@ function apSync(force){
   if(!D||!apBase()||!D.ap.key||apBusy||!navigator.onLine)return Promise.resolve();
   if(!force&&Date.now()-apT<30000)return Promise.resolve();
   apBusy=true;apT=Date.now();var base=apBase(),key=D.ap.key;
-  return fetch(base+'/list',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){
+  return fetch(base+'/list?nv=2',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){
     if(r.status===401)throw new Error('Неверный ключ');if(!r.ok)throw new Error('Ошибка сервера '+r.status);if(!isJson(r))throw new Error('По этому адресу сайт, а не сервер');return r.json();
   }).then(function(j){
     var items=(j&&j.items||[]).sort(function(a,b){return a.t-b.t}),seen={},rcSeen={},ids=[],added=0,wait=0,dup=0;
@@ -1982,7 +1983,7 @@ function ntGuide(){
     st('Проверка','Нажмите «Отправить тест» выше — через несколько секунд в «Операциях» появится тестовая оплата 1 000 сум (удалите её). Потом оплатите что-нибудь картой и откройте «Бюджет».<div class="mt">Не пришло? MacroDroid → ☰ → «Системный журнал»: после оплаты там должен быть запуск макроса <b>без</b> слов «TESTING MACRO». Если его нет — MacroDroid не видит уведомление: проверьте доступ к уведомлениям и выбранное приложение в триггере.</div>')+
     '</ol>';
   if(log.length)h+='<div class="label mt2">Последние уведомления на этом устройстве</div>'+log.slice().reverse().map(function(x){
-    return '<div class="row" style="align-items:flex-start"><span style="min-width:0"><small>'+shortDate(localDay(x.t))+', '+hm(x.t)+' · '+(x.s?'<span class="neg">пропущено: '+esc(x.s)+'</span>':esc(x.m))+'</small><br><small class="muted" style="word-break:break-word">'+esc(x.x.replace(/\n/g,' · '))+'</small></span><b>'+(x.a?fmt(x.a):'—')+'</b></div>'}).join('')+
+    return '<div class="row" style="align-items:flex-start"><span style="min-width:0"><small>'+shortDate(localDay(x.t))+', '+hm(x.t)+' · '+(x.s?'<span class="neg">пропущено: '+esc(x.s)+'</span>':esc(x.m))+'</small><br><small class="muted" style="word-break:break-word">'+esc(x.x.replace(/\n/g,' · '))+'</small>'+(x.s&&x.x&&x.s.indexOf('тест')<0?'<br><button class="btn sm ghost mt" data-act="nt-retry" data-t="'+x.t+'">Разобрать снова</button>':'')+'</span><b>'+(x.a?fmt(x.a):'—')+'</b></div>'}).join('')+
     '<p class="small">Сумма или магазин разобрались неправильно? Исправьте операцию вручную — магазин и категория запомнятся.</p>';
   return h+'</div>';
 }
@@ -2434,6 +2435,10 @@ var A={
   'ap-sync':function(){toast('Проверяю…');apSync(true)},
   'rc-help':function(){UI.rcHelp=!(UI.rcHelp!=null?UI.rcHelp:!!apBase()&&!D.rcSeen.length)},
   'nt-help':function(){UI.ntHelp=!(UI.ntHelp!=null?UI.ntHelp:!ntGet().length)},
+  'nt-retry':function(el){var l=ntGet(),x=l.filter(function(e){return String(e.t)===el.dataset.t})[0];if(!x)return;
+    var r=parseNotif(x.x);if(r.skip){toast('Снова пропущено: '+r.skip);return}
+    l.splice(l.indexOf(x),1);try{localStorage.setItem('budget-nt',JSON.stringify(l))}catch(e){}
+    var st=ingestNotif(x.x,x.t0||x.t,'nr'+newId());rebuild();persist();toast(st==='added'?'Записано: '+fmt(r.amount)+' сум':st==='wait'?'Ждёт категорию: '+fmt(r.amount)+' сум':st==='dup'?'Такая оплата уже есть':'Не получилось')},
   'nt-copy':function(){var u=ntUrl();try{navigator.clipboard.writeText(u).then(function(){toast('Адрес скопирован')},function(){toast(u)})}catch(e){toast(u)}},
   'nt-test':function(){UI.ntHelp=true;if(!navigator.onLine){toast('Нет интернета');return}toast('Отправляю…');
     fetch(ntUrl(),{method:'POST',headers:{'Content-Type':'text/plain'},body:'Проверка\nТест Бюджета\nПокупка 1 000 UZS. Магазин: Тест Бюджета'}).then(function(r){

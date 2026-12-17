@@ -254,7 +254,9 @@ export default {
     if (url.pathname === '/log' && req.method === 'GET') return json((await env.QUEUE.get('cfg:log', 'json')) || []);
     if (url.pathname === '/list' && req.method === 'GET') {
       const list = await env.QUEUE.list({ prefix: 'tx:' });
-      const items = (await Promise.all(list.keys.map(k => env.QUEUE.get(k.name, 'json')))).filter(Boolean);
+      let items = (await Promise.all(list.keys.map(k => env.QUEUE.get(k.name, 'json')))).filter(Boolean);
+      // уведомления MacroDroid отдаём только приложению 17.17.1+ (?nv=2): старая версия на другом устройстве их «съедала», не разобрав
+      if (!(+url.searchParams.get('nv') >= 2)) items = items.filter(it => !it.n);
       return json({ items });
     }
     if (url.pathname === '/ack' && req.method === 'POST') {
