@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17.1'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.2'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -690,6 +690,7 @@ var I={
   face:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16a3.5 3.5 0 0 0 5 0"/></svg>',
   del:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6-7z"/><path d="M12 9.5l5 5M17 9.5l-5 5"/></svg>',
   down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg>',
+  repeat:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg>',
   back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6l-6 6 6 6"/></svg>'
 };
 
@@ -914,6 +915,7 @@ function viewEditor(){
   if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(isAnon(E.mk)?esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого '+(E.mk.indexOf('stir:')===0?'продавца':'терминала')+'.':(E.src===NT_SRC?'Уведомление банка':E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
   if(E.del)h+='<div class="confirm"><b>Удалить операцию?</b><div class="btnrow mt"><button class="btn ghost" data-act="ed-del-no">Отмена</button><button class="btn" data-act="ed-del-yes" style="background:var(--neg);color:#fff">Удалить</button></div></div>';
   h+='<div class="edbtns">'+(E.id||E.inbox?'':'<button class="btn ghost" data-act="ed-save" data-val="more">Продолжить</button>')+'<button class="btn" data-act="ed-save">Сохранить</button></div>';
+  if(E.id)h+='<button class="btn ghost block edrep" data-act="ed-repeat">'+I.repeat+'Повторить сегодня</button>';
   h+='</div>';
   if(E.panel==='calc'){
     var k=function(v,c,l){return '<button class="'+(c||'')+'" data-act="key" data-val="'+v+'">'+(l||v)+'</button>'};
@@ -943,6 +945,16 @@ function edSave(more){
   rebuild();persist();
   if(more){UI.editor={id:null,type:E.type,date:E.date,time:E.time,expr:'',cat:null,note:'',memo:'',panel:'calc',catParent:null,del:false};toast('Сохранено, вводи следующую')}
   else{UI.editor=null;toast(E.id?'Изменено':'Сохранено')}
+  return true;
+}
+
+function edRepeat(){
+  var E=UI.editor,a=calcEval(E.expr);
+  if(!(a>0)){E.panel='calc';toast('Введи сумму');return false}
+  if(!E.cat||!C.cat[E.cat]||C.cat[E.cat].type!==E.type){E.panel='cat';E.catParent=null;toast('Выбери категорию');return false}
+  var d=today();
+  D.tx.push({id:newId(),type:E.type,date:d,amount:a,cat:E.cat,note:E.note.trim(),memo:E.memo.trim(),t:Date.now()});
+  UI.editor=null;rebuild();persist();toast('Повторено на сегодня');
   return true;
 }
 
@@ -2479,6 +2491,7 @@ var A={
     E.cat=id;E.catParent=null;E.panel=calcEval(E.expr)>0?null:'calc';return 'ov'},
   'cat-back':function(){UI.editor.catParent=null;return 'ov'},
   'ed-save':function(el){var ok=edSave(el.dataset.val==='more');return ok&&el.dataset.val!=='more'?undefined:(ok?undefined:'ov')},
+  'ed-repeat':function(){return edRepeat()?undefined:'ov'},
   'ed-del':function(){UI.editor.del=true;return 'ov'},
   'ed-del-no':function(){UI.editor.del=false;return 'ov'},
   'ed-del-yes':function(){var id=UI.editor.id,ib=UI.editor.inbox;if(ib){D.inbox=D.inbox.filter(function(x){return x.id!==ib});UI.editor=null;persist();toast('Удалено');return}D.tx=D.tx.filter(function(t){return t.id!==id});UI.editor=null;rebuild();persist();toast('Удалено')},
