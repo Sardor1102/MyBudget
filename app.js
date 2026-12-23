@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17.2'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.3'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -254,7 +254,7 @@ function parseNotif(text){
 /* одна покупка пришла и СМС, и уведомлением банка: та же сумма в пределах 3 минут */
 function ntNear(a,t){return D.tx.concat(D.inbox).some(function(x){return x.amount===a&&x.src===NT_SRC&&Math.abs((x.t||0)-t)<=180000})}
 function ingestNotif(n,t,id){
-  var r=parseNotif(n);ntLog(n,r,t);
+  var r=parseNotif(n);ntLog(n,r,t,id);
   if(r.skip)return 'none';
   if(ntNear(r.amount,t))return 'dup';
   var date=localDay(t),c=r.mk&&merCat(r.mk),nm=(r.mk&&D.mname[r.mk])||r.mer;
@@ -263,7 +263,7 @@ function ingestNotif(n,t,id){
 }
 /* последние уведомления (только на этом устройстве, localStorage budget-nt) — видно, что пришло и как разобралось */
 function ntGet(){try{return JSON.parse(localStorage.getItem('budget-nt'))||[]}catch(e){return []}}
-function ntLog(n,r,t0){try{var l=ntGet();l.push({t:Date.now(),t0:t0||Date.now(),x:String(n).slice(0,800),a:r.amount||0,m:r.skip?'':r.mer,s:r.skip||''});localStorage.setItem('budget-nt',JSON.stringify(l.slice(-8)))}catch(e){}}
+function ntLog(n,r,t0,id){try{var l=ntGet();l.push({t:Date.now(),t0:t0||Date.now(),id:id||'',x:String(n).slice(0,800),a:r.amount||0,m:r.skip?'':r.mer,s:r.skip||''});localStorage.setItem('budget-nt',JSON.stringify(l.slice(-8)))}catch(e){}}
 /* та же покупка другим чеком (Paynet + налоговый): сумма та же, время ±3 мин */
 function rcNear(rc){if(!rc.amount||!rc.t)return false;function n(x){return x.src&&x.src!=='Apple Pay'&&x.amount===rc.amount&&Math.abs((x.t||0)-rc.t)<=180000}return D.tx.some(n)||D.inbox.some(n)}
 function apBase(){return String(D.ap.url||'').trim().replace(/\/+$/,'')}
@@ -277,6 +277,7 @@ function appErr(e){try{console.error(e)}catch(x){}return 'Ошибка прил�
 function isJson(r){return /json/i.test(r.headers.get('content-type')||'')}
 function apHere(){if(!HERE)return Promise.resolve();D.ap.url=HERE;D.ap.err=null;D.ap.last=null;delete UI.d['ap-url'];persist();return apSync(true)}
 var apBusy=false,apT=0;
+var DEV_ID=ANDROID?'android':/iPhone|iPad/.test(navigator.userAgent)||TOUCH&&/Macintosh/.test(navigator.userAgent)?'iphone':'pc';
 function apSync(force){
   if(!D||!apBase()||!D.ap.key||apBusy||!navigator.onLine)return Promise.resolve();
   if(!force&&Date.now()-apT<30000)return Promise.resolve();
@@ -301,7 +302,7 @@ function apSync(force){
     if(dup&&!added&&!wait&&!UI.lock)toast(dup>1?'Эти чеки уже записаны':'Этот чек уже записан');
     if((added||wait)&&!UI.lock)toast('Оплаты: '+(added?'добавлено '+added:'')+(added&&wait?', ':'')+(wait?'ждут категорию '+wait:''));
     if(!UI.editor)render();
-    if(ids.length)return fetch(base+'/ack',{method:'POST',headers:{'X-Key':key,'Content-Type':'application/json'},body:JSON.stringify({ids:ids})}).catch(function(){});
+    if(ids.length)return fetch(base+'/ack?d='+DEV_ID,{method:'POST',headers:{'X-Key':key,'Content-Type':'application/json'},body:JSON.stringify({ids:ids})}).catch(function(){});
   }).catch(function(e){var m=e&&e.message||'';D.ap.err=/ключ|сервер|сайт/.test(m)?m:!navigator.onLine?'Нет интернета':netErr(e)?'Нет связи с сервером':appErr(e);if(force&&!UI.editor)render()})
   .then(function(){apBusy=false});
 }
@@ -1997,7 +1998,26 @@ function ntGuide(){
   if(log.length)h+='<div class="label mt2">Последние уведомления на этом устройстве</div>'+log.slice().reverse().map(function(x){
     return '<div class="row" style="align-items:flex-start"><span style="min-width:0"><small>'+shortDate(localDay(x.t))+', '+hm(x.t)+' · '+(x.s?'<span class="neg">пропущено: '+esc(x.s)+'</span>':esc(x.m))+'</small><br><small class="muted" style="word-break:break-word">'+esc(x.x.replace(/\n/g,' · '))+'</small>'+(x.s&&x.x&&x.s.indexOf('тест')<0?'<br><button class="btn sm ghost mt" data-act="nt-retry" data-t="'+x.t+'">Разобрать снова</button>':'')+'</span><b>'+(x.a?fmt(x.a):'—')+'</b></div>'}).join('')+
     '<p class="small">Сумма или магазин разобрались неправильно? Исправьте операцию вручную — магазин и категория запомнятся.</p>';
+  h+='<div class="btnrow mt"><button class="btn sm ghost" data-act="nt-slog">'+(UI.ntSlog?'Обновить журнал сервера':'Журнал сервера')+'</button></div>';
+  if(UI.ntSlog)h+=ntSlogHtml(UI.ntSlog,log);
   return h+'</div>';
+}
+/* журнал сервера (последние 40 событий): пришло ли уведомление и какое устройство его забрало */
+var DEV_NAME={android:'телефон Android',iphone:'iPhone',pc:'компьютер'};
+function ntSlogHtml(j,log){
+  if(j.err)return '<p class="small neg">'+esc(j.err)+'</p>';
+  var mine={},by={},rows=[];log.forEach(function(x){if(x.id)mine[x.id]=1});
+  j.items.forEach(function(e){if(e.ev==='ack'&&e.nids)e.nids.forEach(function(id){by[id]=e.d})});
+  j.items.slice().reverse().forEach(function(e){
+    var w=shortDate(localDay(e.t))+', '+hm(e.t),s;
+    if(e.ev==='notif')s='Пришло уведомление'+(e.sum?' · ≈ '+fmt(e.sum)+' сум':'')+' · '+(mine[e.id]?'разобрано на этом устройстве':by[e.id]?'забрал '+esc(DEV_NAME[by[e.id]]||'другое устройство'):e.queued?'<span class="neg">ждёт на сервере</span>':'забрано');
+    else if(e.ev==='notif-empty')s='<span class="neg">Пустой запрос от MacroDroid</span>';
+    else if(e.ev==='ack'&&e.nids)s='Забрал уведомлений: '+e.nids.length+' · '+esc(DEV_NAME[e.d]||'старая версия приложения');
+    else if(e.ev==='denied')s='<span class="neg">Отказ: '+esc(e.note||'')+'</span>';
+    else return;
+    rows.push('<div class="row"><small style="white-space:nowrap">'+w+'</small><small style="text-align:right">'+s+'</small></div>')});
+  return '<div class="label mt2">Журнал сервера</div>'+(rows.length?rows.join(''):'<p class="small">Уведомлений в журнале нет — значит, MacroDroid до сервера не дошёл.</p>')+
+    '<p class="small">Если уведомление забрало другое устройство, ищите оплату там: «Операции» и «Ждут категорию», или «Последние уведомления» на нём. Обновите приложение на всех устройствах.</p>';
 }
 /* Android: команды «В бюджет» нет — текст чека приходит через «Поделиться» (share_target в манифесте) или из буфера */
 function rcGuideAndroid(open){
@@ -2447,6 +2467,12 @@ var A={
   'ap-sync':function(){toast('Проверяю…');apSync(true)},
   'rc-help':function(){UI.rcHelp=!(UI.rcHelp!=null?UI.rcHelp:!!apBase()&&!D.rcSeen.length)},
   'nt-help':function(){UI.ntHelp=!(UI.ntHelp!=null?UI.ntHelp:!ntGet().length)},
+  'nt-slog':function(){var base=apBase(),key=D.ap.key;if(!base||!key)return;toast('Загружаю…');
+    Promise.all([fetch(base+'/log',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){if(!r.ok||!isJson(r))throw new Error('Ошибка сервера '+r.status);return r.json()}),
+      fetch(base+'/list?nv=2',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){return r.ok&&isJson(r)?r.json():{items:[]}}).catch(function(){return{items:[]}})])
+    .then(function(a){var q={};(a[1].items||[]).forEach(function(it){if(it&&it.id)q[it.id]=1});
+      var it=(Array.isArray(a[0])?a[0]:[]).map(function(e){if(e.ev==='notif'&&q[e.id])e.queued=1;return e});UI.ntSlog={items:it}})
+    .catch(function(e){UI.ntSlog={err:netErr(e)?'Нет связи с сервером':(e&&e.message)||'Ошибка'}}).then(function(){if(!UI.editor)render()})},
   'nt-retry':function(el){var l=ntGet(),x=l.filter(function(e){return String(e.t)===el.dataset.t})[0];if(!x)return;
     var r=parseNotif(x.x);if(r.skip){toast('Снова пропущено: '+r.skip);return}
     l.splice(l.indexOf(x),1);try{localStorage.setItem('budget-nt',JSON.stringify(l))}catch(e){}

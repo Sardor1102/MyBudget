@@ -141,7 +141,7 @@ async function log(env, e) {
   try {
     const l = (await env.QUEUE.get('cfg:log', 'json')) || [];
     l.push({ t: Date.now(), ...e });
-    await env.QUEUE.put('cfg:log', JSON.stringify(l.slice(-20)));
+    await env.QUEUE.put('cfg:log', JSON.stringify(l.slice(-40)));
   } catch {}
 }
 
@@ -180,7 +180,7 @@ export default {
       if (!n) { await log(env, { ev: 'notif-empty', note: 'пустой текст' }); return json({ error: 'empty' }, 400); }
       const t = Date.now(), id = 'n' + t.toString(36) + crypto.randomUUID().slice(0, 6);
       await env.QUEUE.put('tx:' + id, JSON.stringify({ id, t, n }), { expirationTtl: 60 * 60 * 24 * 30 });
-      await log(env, { ev: 'notif', len: n.length, sum: receiptAmt(n) });
+      await log(env, { ev: 'notif', id, len: n.length, sum: receiptAmt(n) });
       return json({ ok: true, id });
     }
     if (url.pathname === '/summary' && req.method === 'POST') {
@@ -263,7 +263,10 @@ export default {
       const b = await body(req);
       const ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : [];
       await Promise.all(ids.map(id => env.QUEUE.delete('tx:' + String(id))));
-      if (ids.length) await log(env, { ev: 'ack', n: ids.length });
+      // какое устройство забрало (?d=android|pc|iphone) и какие уведомления MacroDroid — чтобы было видно, куда делась оплата
+      const dev = String(url.searchParams.get('d') || '').replace(/[^a-z]/g, '').slice(0, 10);
+      const nids = ids.map(String).filter(id => id[0] === 'n').slice(0, 20);
+      if (ids.length) await log(env, { ev: 'ack', n: ids.length, d: dev || '?', ...(nids.length ? { nids } : {}) });
       return json({ ok: true, deleted: ids.length });
     }
     await log(env, { ev: 'unknown', method: req.method, path: url.pathname.slice(0, 60) });
