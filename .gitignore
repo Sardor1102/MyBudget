@@ -7,3 +7,7 @@ budget-*.json
 # служебные файлы wrangler dev
 .wrangler/
 node_modules/
+*.p12
+*.jks
+*.keystore
+*.idsig
