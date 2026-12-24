@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17.3'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.4'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -1976,16 +1976,30 @@ function rcGuide(){
 }
 /* версия 17.10: автоввод оплат на Android — MacroDroid ловит уведомление банка / Google Wallet / СМС и шлёт его на сервер (POST /notif) */
 function ntUrl(){return apBase()+'/notif?key='+encodeURIComponent(D.ap.key)}
+function ntApk(){return new URL('budget-pay.apk',location.href).href.split(/[?#]/)[0]}
+function ntLink(){return 'intent://connect?u='+encodeURIComponent(ntUrl())+'#Intent;scheme=budgetpay;package=uz.mybudget.pay;S.browser_fallback_url='+encodeURIComponent(ntApk())+';end'}
 function ntGuide(){
   var on=!!(apBase()&&D.ap.key),log=ntGet(),open=UI.ntHelp!=null?UI.ntHelp:!log.length;
-  var h='<div class="card guide"><button class="navrow gtoggle" data-act="nt-help"><span><b>Оплаты картой и Google Wallet</b><span class="small">Приложение MacroDroid · ~5 минут'+(log.length?' · получено: '+log.length:'')+'</span></span>'+(open?I.down:I.r)+'</button>';
+  var h='<div class="card guide"><button class="navrow gtoggle" data-act="nt-help"><span><b>Оплаты картой и Google Wallet</b><span class="small">Приложение «Оплаты в Бюджет»'+(log.length?' · получено: '+log.length:'')+'</span></span>'+(open?I.down:I.r)+'</button>';
   if(!open)return h+'</div>';
   function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
-  h+='<p class="small">Банк (Uzum, TBC, Payme, Click, Humo, Uzcard…), Google Wallet или СМС присылают уведомление об оплате — MacroDroid пересылает его на ваш сервер, «Бюджет» достаёт сумму и магазин. Знакомый магазин записывается сам, новый ждёт категорию вверху «Операций». Приход денег, коды и отказы пропускаются.</p>';
+  h+='<p class="small">Банк (Uzum, TBC, Payme, Click, Humo, Uzcard…), Google Wallet или СМС присылают уведомление об оплате — маленькое приложение на телефоне пересылает его на ваш сервер, «Бюджет» достаёт сумму и магазин. Знакомый магазин записывается сам, новый ждёт категорию вверху «Операций». Приход денег, коды и отказы пропускаются.</p>';
   if(!on)return h+'<p class="small"><b>Сначала подключите сервер</b> (карточка выше), потом вернитесь сюда.</p></div>';
-  h+='<div class="label mt">Адрес для MacroDroid (в нём ваш ключ — никому не показывайте)</div><div class="copyrow"><code style="word-break:break-all">'+esc(ntUrl())+'</code></div>'+
-    '<div class="btnrow"><button class="btn sm" data-act="nt-copy">Скопировать адрес</button><button class="btn sm ghost" data-act="nt-test">Отправить тест</button></div>';
+  /* версия 17.17.4: своё Android-приложение «Оплаты в Бюджет» (android/, budget-pay.apk) — основной способ, MacroDroid — запасной */
+  h+=(ANDROID?'<a class="btn block mt" style="text-decoration:none" href="'+esc(ntApk())+'" download="budget-pay.apk">1. Скачать приложение</a><a class="btn block ghost mt" style="text-decoration:none" href="'+esc(ntLink())+'">2. Подключить</a>':
+    '<p class="small"><b>Откройте этот экран на Android-телефоне</b> — там будут кнопки «Скачать приложение» и «Подключить».</p>');
   h+='<ol class="steps">'+
+    st('Скачайте и установите','Кнопка «Скачать приложение» → откройте файл <code>budget-pay.apk</code> → разрешите установку из этого источника. Приложение не из Google Play, поэтому телефон предупредит. Если Play Защита не даёт установить: Play Маркет → значок профиля → «Play Защита» → шестерёнка → выключите проверку, установите и <b>сразу включите обратно</b>.')+
+    st('Нажмите «Подключить»','Кнопка выше откроет «Оплаты в Бюджет» с уже вписанным адресом — подтвердите. Не открылось? «Скопировать адрес» ниже и вставьте его в приложении.')+
+    st('Разрешите доступ к уведомлениям','Шаг 2 в приложении. Если «Настройка с ограниченным доступом»: Настройки телефона → Приложения → «Оплаты в Бюджет» → три точки вверху → «Разрешить настройки с ограниченным доступом», потом снова шаг 2.')+
+    st('Разрешите работу в фоне','Шаг 3 в приложении.')+
+    st('Проверьте, откуда брать оплаты','Шаг 4: банки и кошельки отмечены сами. Если банк шлёт СМС — отметьте «Сообщения».')+
+    st('Выключите макрос в MacroDroid','Если он был настроен: иначе каждая оплата будет приходить дважды. Повтор в пределах 3 минут «Бюджет» отсеет, но лучше оставить один способ.')+
+    '</ol><p class="small">Нет интернета — приложение сохранит оплату и отправит позже, со временем покупки. В нём есть журнал: что поймано, отправлено и ждёт.</p>';
+  h+='<div class="label mt">Адрес (в нём ваш ключ — никому не показывайте)</div><div class="copyrow"><code style="word-break:break-all">'+esc(ntUrl())+'</code></div>'+
+    '<div class="btnrow"><button class="btn sm" data-act="nt-copy">Скопировать адрес</button><button class="btn sm ghost" data-act="nt-test">Отправить тест</button></div>';
+  h+='<button class="navrow gtoggle mt" data-act="nt-macro" style="margin-top:14px"><span><b>Запасной способ: MacroDroid</b></span>'+(UI.ntMacro?I.down:I.r)+'</button>';
+  if(UI.ntMacro)h+='<ol class="steps">'+
     st('Установите MacroDroid','Google Play → «MacroDroid» → «Установить». Бесплатной версии хватает (нужен 1 макрос).')+
     st('«Добавить макрос»','Название — «Бюджет».')+
     st('Триггер: «Уведомление»','Красный «+» → поиск «Уведомление» (Notification) → «Уведомление получено». Выберите «Выбрать приложения» и отметьте приложение банка, Google Wallet и «Сообщения» (если банк шлёт СМС). Содержимое — «Любое». Включите «Игнорировать постоянные» и «Предотвращать повторные срабатывания». MacroDroid попросит доступ к уведомлениям — разрешите.<div class="mt">Не знаете, какое приложение присылает оплату? Выберите «Любое приложение», а в содержимом — «Содержит» и впишите <code>UZS</code> (или <code>сум</code>, как пишет ваш банк).</div>')+
@@ -2467,6 +2481,7 @@ var A={
   'ap-sync':function(){toast('Проверяю…');apSync(true)},
   'rc-help':function(){UI.rcHelp=!(UI.rcHelp!=null?UI.rcHelp:!!apBase()&&!D.rcSeen.length)},
   'nt-help':function(){UI.ntHelp=!(UI.ntHelp!=null?UI.ntHelp:!ntGet().length)},
+  'nt-macro':function(){UI.ntMacro=!UI.ntMacro},
   'nt-slog':function(){var base=apBase(),key=D.ap.key;if(!base||!key)return;toast('Загружаю…');
     Promise.all([fetch(base+'/log',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){if(!r.ok||!isJson(r))throw new Error('Ошибка сервера '+r.status);return r.json()}),
       fetch(base+'/list?nv=2',{headers:{'X-Key':key},cache:'no-store'}).then(function(r){return r.ok&&isJson(r)?r.json():{items:[]}}).catch(function(){return{items:[]}})])
