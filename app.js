@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17.4'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.5'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -69,7 +69,7 @@ var C={cat:{},byDate:{},top:{}};
 
 function randKey(){var a=new Uint8Array(18),r='';try{crypto.getRandomValues(a)}catch(e){for(var i=0;i<a.length;i++)a[i]=Math.random()*256}for(var j=0;j<a.length;j++)r+='abcdefghijkmnpqrstuvwxyz23456789'.charAt(a[j]%32);return r}
 function emptyData(){return{v:2,cats:[],tx:[],limit:null,zero:{},lastBackup:null,importedAt:null}}
-/* v17.17.4: перенос в следующий период — у каждого периода свой (p.np — остаток не переходит, p.nm — недостаток не переходит).
+/* v17.17.5: перенос в следующий период — у каждого периода свой (p.np — остаток не переходит, p.nm — недостаток не переходит).
    Прежние общие флаги (noNextPlus/noNextMinus, а также noPlus/noMinus, которые действовали и между периодами) раскладываются
    по уже существующим периодам; p.cf — период считается по-старому (переходит остаток последнего дня), чтобы прошлые цифры не изменились.
    true — данные изменились: вызывающий увеличивает mt.limit на 1, чтобы при синхронизации победил новый вид. */
@@ -437,7 +437,7 @@ function hasEntry(date){return !!(C.byDate[date]&&C.byDate[date].length)||!!D.ze
 function entered(date){return hasEntry(date)||!!(D.limit&&!D.limit.askEmpty&&date<=today())}
 /* v17.13: what carries over to the next day (limit.noPlus — no surplus, limit.noMinus — no deficit) */
 function limCut(x){var st=D.limit||{};return x>0&&st.noPlus||x<0&&st.noMinus?0:x}
-/* v17.17.4: to the next period — own switches of every period (p.np — no surplus, p.nm — no deficit) */
+/* v17.17.5: to the next period — own switches of every period (p.np — no surplus, p.nm — no deficit) */
 function perCut(p,x){return x>0&&p.np||x<0&&p.nm?0:x}
 function carryAll(p){var st=D.limit||{};return !st.noPlus&&!st.noMinus&&!p.np&&!p.nm}
 function limitSpent(date){var s=0;(C.byDate[date]||[]).forEach(function(t){if(t.type==='exp'&&counts(t.cat))s+=t.amount});return s}
