@@ -243,6 +243,7 @@ code.key{font:600 15px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.5px;word
 .frow input{flex:1;border:0;background:none;outline:none;font-size:16px;text-align:right;min-width:0;padding:0;height:50px}
 .frow input[type=date],.frow input[type=time]{-webkit-appearance:none;appearance:none;text-align:right;font-weight:600}
 .frow input::placeholder{color:var(--muted)}
+.sug{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0 12px}.sug:empty{display:none}.sug .chip{background:var(--soft);max-width:100%;min-height:36px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sug .small{margin:0}
 .edbtns{display:flex;gap:8px;margin-top:4px}
 .edbtns .btn{flex:1}
 .edrep{margin-top:8px}.edrep svg{width:20px;height:20px}
@@ -346,6 +347,8 @@ code.key{font:600 15px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.5px;word
 #toast.show{opacity:1;transform:translate(-50%,0)}
 .loading{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:60vh;color:var(--muted);gap:14px;text-align:center}
 .spin{width:26px;height:26px;border:3px solid var(--line);border-top-color:var(--text);border-radius:50%;animation:rot .8s linear infinite}
+.icon.solid.on{background:var(--btn);color:var(--btntext)}
+.flt{display:flex;flex-direction:column;gap:10px;margin-top:12px}.flt select.in{padding-right:36px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);background-size:6px 6px;background-position:right 20px center,right 14px center;background-repeat:no-repeat}.flt .link{align-self:center;margin:0}select.in{font-family:inherit;text-overflow:ellipsis}
 .searchbar{display:flex;gap:8px;align-items:center;margin:8px 0 12px}
 .searchbar input{flex:1;height:44px;border:0;border-radius:12px;background:var(--card);padding:0 14px;font-size:16px;outline:none}
 @keyframes fade{from{opacity:0}}
