@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17.4'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.6'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -63,18 +63,29 @@ var D=null; /* data */
 var UI={tab:'ops',ov:'days',month:mkOf(today()),year:+today().slice(0,4),calSel:null,search:null,
   sp:'month',sAnchor:today(),sType:'exp',sCat:null,sShop:null,
   rp:'pl',rPer:'month',rAnchor:today(),rSort:null,rFrom:null,rTo:null,
-  lv:'today',pgT:'d',pgA:today(),hist:null,sheet:null,editor:null,catEdit:null,setView:null,catType:'exp',
+  lv:'today',pgT:'d',pgA:today(),hist:null,sheet:null,flt:null,editor:null,catEdit:null,setView:null,catType:'exp',
   d:{},pending:null,pendingKind:null,resetArm:false,loaded:false,focusK:null,lastDay:null,dismiss:{}};
 var C={cat:{},byDate:{},top:{}};
 
 function randKey(){var a=new Uint8Array(18),r='';try{crypto.getRandomValues(a)}catch(e){for(var i=0;i<a.length;i++)a[i]=Math.random()*256}for(var j=0;j<a.length;j++)r+='abcdefghijkmnpqrstuvwxyz23456789'.charAt(a[j]%32);return r}
 function emptyData(){return{v:2,cats:[],tx:[],limit:null,zero:{},lastBackup:null,importedAt:null}}
+/* v17.17.5: перенос в следующий период — у каждого периода свой (p.np — остаток не переходит, p.nm — недостаток не переходит).
+   Прежние общие флаги (noNextPlus/noNextMinus, а также noPlus/noMinus, которые действовали и между периодами) раскладываются
+   по уже существующим периодам; p.cf — период считается по-старому (переходит остаток последнего дня), чтобы прошлые цифры не изменились.
+   true — данные изменились: вызывающий увеличивает mt.limit на 1, чтобы при синхронизации победил новый вид. */
+function migCarry(st){
+  if(!st||!(st.noNextPlus||st.noNextMinus||(!st.cv&&(st.noPlus||st.noMinus))))return false;
+  var day=!st.cv,np=st.noNextPlus||day&&st.noPlus,nm=st.noNextMinus||day&&st.noMinus,cf=day&&!!st.noPlus!==!!st.noMinus;
+  st.periods.forEach(function(p){if(np)p.np=1;if(nm)p.nm=1;if(cf)p.cf=1});
+  delete st.noNextPlus;delete st.noNextMinus;st.cv=1;return true;
+}
 function normalize(d){
   d=d||emptyData();
   d.v=2;d.cats=Array.isArray(d.cats)?d.cats:[];d.tx=Array.isArray(d.tx)?d.tx:[];d.zero=d.zero||{};
   if(d.limit&&(!Array.isArray(d.limit.periods)||!d.limit.periods.length))d.limit=null;
+  d.mt=d.mt&&typeof d.mt==='object'?d.mt:{};if(migCarry(d.limit))d.mt.limit=(d.mt.limit||0)+1;
   d.inbox=Array.isArray(d.inbox)?d.inbox:[];d.goals=Array.isArray(d.goals)?d.goals:[];d.mcat=d.mcat||{};d.mname=d.mname||{};d.apSeen=Array.isArray(d.apSeen)?d.apSeen:[];d.rcSeen=Array.isArray(d.rcSeen)?d.rcSeen:[];
-  d.del=d.del&&typeof d.del==='object'?d.del:{};d.mt=d.mt&&typeof d.mt==='object'?d.mt:{};d.ap=d.ap||{url:'',key:''};if(!d.ap.key)d.ap.key=randKey();
+  d.del=d.del&&typeof d.del==='object'?d.del:{};d.ap=d.ap||{url:'',key:''};if(!d.ap.key)d.ap.key=randKey();
   return d;
 }
 function rebuild(){
@@ -424,11 +435,11 @@ function dayLim(L,N,i){return Math.round(L*(i+1)/N)-Math.round(L*i/N)}
 function hasEntry(date){return !!(C.byDate[date]&&C.byDate[date].length)||!!D.zero[date]}
 /* v17.13: days up to today without records count as 0 (unless limit.askEmpty) */
 function entered(date){return hasEntry(date)||!!(D.limit&&!D.limit.askEmpty&&date<=today())}
-/* v17.13: what carries over to the next day / period (limit.noPlus — no surplus, limit.noMinus — no deficit) */
+/* v17.13: what carries over to the next day (limit.noPlus — no surplus, limit.noMinus — no deficit) */
 function limCut(x){var st=D.limit||{};return x>0&&st.noPlus||x<0&&st.noMinus?0:x}
-function carryAll(){var st=D.limit||{};return !st.noPlus&&!st.noMinus&&!st.noNextPlus&&!st.noNextMinus}
-/* v17.14: between periods only (limit.noNextPlus / noNextMinus) */
-function perCut(x){var st=D.limit||{};x=limCut(x);return x>0&&st.noNextPlus||x<0&&st.noNextMinus?0:x}
+/* v17.17.5: to the next period — own switches of every period (p.np — no surplus, p.nm — no deficit) */
+function perCut(p,x){return x>0&&p.np||x<0&&p.nm?0:x}
+function carryAll(p){var st=D.limit||{};return !st.noPlus&&!st.noMinus&&!p.np&&!p.nm}
 function limitSpent(date){var s=0;(C.byDate[date]||[]).forEach(function(t){if(t.type==='exp'&&counts(t.cat))s+=t.amount});return s}
 function spentOf(date){return entered(date)?limitSpent(date):null}
 function compute(){
@@ -437,7 +448,7 @@ function compute(){
     var N=diff(p.start,p.end)+1,rows=[],c=carry,tot=0;
     for(var i=0;i<N;i++){var date=addDays(p.start,i),l=dayLim(p.limit,N,i),sp=hasEntry(date)?limitSpent(date):D.limit.askEmpty||date>td?null:0,before=i?limCut(c):c;c=before+l-(sp||0);tot+=sp||0;rows.push({date:date,i:i,lim:l,carry:before,spent:sp,rest:c})}
     /* bal — budget minus spent for the period; next — what goes to the next period */
-    var r={start:p.start,end:p.end,limit:p.limit,idx:idx,N:N,rows:rows,carryIn:carry,spent:tot,final:c,bal:carry+p.limit-tot,next:perCut(c)};carry=r.next;return r;
+    var bal=carry+p.limit-tot,r={start:p.start,end:p.end,limit:p.limit,idx:idx,N:N,rows:rows,carryIn:carry,spent:tot,final:c,bal:bal,np:!!p.np,nm:!!p.nm,next:perCut(p,p.cf?limCut(c):bal)};carry=r.next;return r;
   });
 }
 function locate(all,t){for(var i=0;i<all.length;i++)if(all[i].start<=t&&t<=all[i].end)return{cur:all[i]};if(!all.length)return{};if(t>all[all.length-1].end)return{ended:all[all.length-1]};return{upcoming:all[0]}}
@@ -514,11 +525,13 @@ function forecastAt(d){
   var avg=en.length?en.reduce(function(a,r){return a+r.spent},0)/en.length:0,last=past[past.length-1];
   return{end:p.end,value:Math.round((last.rest+fut.reduce(function(a,r){return a+r.lim},0)-avg*fut.length)/1000)*1000};
 }
+/* сколько с конца дня переходит дальше: внутри периода — на следующий день, в последний день — в следующий период */
+function goesOn(r){var p=compute().filter(function(x){return x.end===r.date})[0];return p?p.next:limCut(r.rest)}
 function dailyNote(d){
   d=d||today();var spent=sumExp(d,d),r=limitRowFor(d);
   if(!entered(d))return{title:'Сегодня ещё нет операций',body:'Внеси расходы за день'+(r?(r.carry+r.lim>=0?' · доступно сегодня '+fmt(r.carry+r.lim):' · недостаток '+fmt(-(r.carry+r.lim))):'')+'.'};
   if(!r)return{title:'Итог дня',body:'Сегодня потрачено '+fmt(spent)+'.'};
-  var nx=limitRowFor(addDays(d,1)),tm=nx?nx.carry+nx.lim:0,tail=nx?(tm>=0?'Завтра доступно '+fmt(tm)+'.':'Завтра: недостаток '+fmt(-tm)+'.'):'Период закончился: '+(r.rest<0?'недостаток ':'остаток ')+fmtS(r.rest)+(limCut(r.rest)!==r.rest?' (не переносится)':'')+'.';
+  var nx=limitRowFor(addDays(d,1)),tm=nx?nx.carry+nx.lim:0,tail=nx?(tm>=0?'Завтра доступно '+fmt(tm)+'.':'Завтра: недостаток '+fmt(-tm)+'.'):'Период закончился: '+(r.rest<0?'недостаток ':'остаток ')+fmtS(r.rest)+(r.rest&&!goesOn(r)?' (не переносится)':'')+'.';
   var d0=r.lim-r.spent;
   return{title:d0>=0?'В лимите · сэкономлено '+fmt(d0):'Перерасход '+fmt(-d0),body:'Потрачено '+fmt(r.spent)+' из '+fmt(r.lim)+'. '+tail};
 }
@@ -531,7 +544,7 @@ function weekReport(d,asOf){
   var nodays=0;for(var x=from;x<=upto;x=addDays(x,1))if(!hasEntry(x))nodays++;
   var last=rows.length?rows[rows.length-1]:null;
   return{from:from,to:to,upto:upto,exp:exp,prev:prev,pct:prev?Math.round((exp-prev)/prev*100):null,inc:inc,top:top,big:big,
-    lim:D.limit?{days:rows.length,ok:ok,over:over,na:na,net:net,carry:last?limCut(last.rest):null,streak:streakTo(upto),fc:forecastAt(upto)}:null,nodays:nodays};
+    lim:D.limit?{days:rows.length,ok:ok,over:over,na:na,net:net,carry:last?goesOn(last):null,streak:streakTo(upto),fc:forecastAt(upto)}:null,nodays:nodays};
 }
 function weeklyNote(d,asOf){
   var w=weekReport(d,asOf),b='Расходы '+fmt(w.exp)+(w.pct!==null?' ('+(w.pct<=0?'на '+Math.abs(w.pct)+' % меньше':'на '+w.pct+' % больше')+')':'');
@@ -685,6 +698,7 @@ var I={
   x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   l:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   r:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  filter:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6.5h16M7 12h10M10 17.5h4"/></svg>',
   search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>',
   trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>',
@@ -737,19 +751,36 @@ function viewWelcome(){
 /* ================= operations ================= */
 function viewOps(){
   if(UI.search!==null)return viewSearch();
-  var h='<div class="topbar"><h1>Операции</h1><div class="tbtns"><button class="pill" data-act="paste-rc">'+svgI('receipt')+'<span>Чек</span></button><button class="icon solid" data-act="search" aria-label="Поиск">'+I.search+'</button></div></div>';
+  var F=UI.ov==='days'?UI.flt:null;
+  var h='<div class="topbar"><h1>Операции</h1><div class="tbtns"><button class="pill" data-act="paste-rc">'+svgI('receipt')+'<span>Чек</span></button><button class="icon solid'+(F?' on':'')+'" data-act="flt" aria-label="Фильтр" aria-pressed="'+!!F+'">'+I.filter+'</button><button class="icon solid" data-act="search" aria-label="Поиск">'+I.search+'</button></div></div>';
   h+='<div class="seg">'+seg('ov','days','По дням',UI.ov)+seg('ov','cal','Календарь',UI.ov)+seg('ov','months','По месяцам',UI.ov)+'</div>';
   if(D.inbox.length)h+=viewInbox();
   if(UI.ov==='months')return wrap(h+viewMonths());
   var r=mRange(UI.month),list=txIn(r.from,r.to),inc=0,exp=0;
+  if(F){list=list.filter(fltFn(F));h+=fltCard(F)}
   list.forEach(function(t){if(isInc(t))inc+=t.amount;else if(isExp(t))exp+=t.amount});
   h+='<div class="navp"><button class="icon" data-act="month" data-val="-1" aria-label="Назад">'+I.l+'</button><div class="ttl"><b>'+mTitle(UI.month)+'</b></div><button class="icon" data-act="month" data-val="1" aria-label="Вперёд">'+I.r+'</button></div>';
   h+='<div class="sumrow"><div><span>Доход</span><b class="pos">'+fmt(inc)+'</b></div><div><span>Расход</span><b>'+fmt(exp)+'</b></div><div><span>Итого</span><b class="'+cls(inc-exp)+'">'+fmtS(inc-exp)+'</b></div></div>';
   if(UI.ov==='cal')return opsWrap(h+viewCal(r),r);
   var dates=Object.keys(C.byDate).filter(function(d){return d>=r.from&&d<=r.to}).sort().reverse();
   if(!dates.length)h+='<div class="empty">В этом месяце операций нет</div>';
-  dates.forEach(function(d){h+=dayGroup(d,C.byDate[d])});
+  if(F){var ff=fltFn(F);dates.forEach(function(d){var l=C.byDate[d].filter(ff);if(l.length)h+=dayGroup(d,l)});
+    if(dates.length&&!list.length)h+='<div class="empty">В этом месяце ничего не подошло под фильтр</div>'}
+  else dates.forEach(function(d){h+=dayGroup(d,C.byDate[d])});
   return opsWrap(h,r);
+}
+/* фильтр списка «По дням»: UI.flt = {type:''|'exp'|'inc', cat:id верхней категории|'', q:текст} */
+function nrm(s){return String(s||'').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim()}
+function fltFn(F){var q=nrm(F.q);return function(t){
+  if(F.type&&t.type!==F.type)return false;if(F.cat&&topId(t.cat)!==F.cat)return false;
+  /* без заметки в списке заголовком стоит категория — ищем и по ней */
+  return !q||nrm([t.note||catLabel(t.cat),t.memo,t.mer].join(' ')).indexOf(q)>=0}}
+function fltCard(F){
+  function opts(type){return tops(type,true).map(function(c){return '<option value="'+c.id+'"'+(F.cat===c.id?' selected':'')+'>'+esc(splitName(c.name).label)+'</option>'}).join('')}
+  return '<div class="card flt"><div class="seg">'+seg('flt-type','','Все',F.type)+seg('flt-type','exp','Расходы',F.type)+seg('flt-type','inc','Доходы',F.type)+'</div>'+
+    '<select class="in wide" data-flt="cat" aria-label="Категория"><option value="">Все категории</option>'+(F.type?opts(F.type):'<optgroup label="Расходы">'+opts('exp')+'</optgroup><optgroup label="Доходы">'+opts('inc')+'</optgroup>')+'</select>'+
+    '<input class="in wide" data-k="fltq" placeholder="Описание или заметка" value="'+esc(F.q)+'" autocomplete="off" enterkeyhint="done">'+
+    '<button class="link" data-act="flt">Убрать фильтр</button></div>';
 }
 function opsWrap(h,r){
   if(!DESK)return wrap(h);
@@ -911,8 +942,8 @@ function viewEditor(){
   h+='<div class="fbox"><div class="frow'+(E.panel==='cat'?' on':'')+'" data-act="ed-panel" data-val="cat"><span>Категория</span><b class="'+(catTxt?'':'ph')+'">'+(catTxt?esc(catTxt):'Выбрать')+'</b></div>'+
     '<label class="frow"><span>Дата</span><input type="date" data-e="date" value="'+E.date+'"></label>'+
     '<label class="frow"><span>Время</span><input type="time" data-e="time" value="'+esc(E.time||'')+'"></label>'+
-    '<label class="frow"><span>Заметка</span><input data-e="note" value="'+esc(E.note)+'" placeholder="Например, Суши" autocomplete="off" enterkeyhint="done"></label>'+
-    '<label class="frow"><span>Описание</span><input data-e="memo" value="'+esc(E.memo)+'" placeholder="Необязательно" autocomplete="off" enterkeyhint="done"></label></div>';
+    '<label class="frow"><span>Заметка</span><input data-e="note" value="'+esc(E.note)+'" placeholder="Например, Суши" autocomplete="off" enterkeyhint="done"></label><div class="sug" data-sug="note"></div>'+
+    '<label class="frow"><span>Описание</span><input data-e="memo" value="'+esc(E.memo)+'" placeholder="Необязательно" autocomplete="off" enterkeyhint="done"></label><div class="sug" data-sug="memo"></div></div>';
   if(E.inbox)h+='<p class="small" style="margin:10px 4px 0">'+(isAnon(E.mk)?esc(E.src)+' без названия магазина ('+esc(E.mer.replace(/^.*· /,''))+'). Впиши название в «Заметку» — запомнится для этого '+(E.mk.indexOf('stir:')===0?'продавца':'терминала')+'.':(E.src===NT_SRC?'Уведомление банка':E.src&&E.src!=='Apple Pay'?'Чек '+esc(E.src):'Оплата Apple Pay')+(E.mer?' · «'+esc(E.mer)+'».':'.'))+' Выбранная категория запомнится — следующие оплаты здесь запишутся в неё сами.</p>';
   if(E.del)h+='<div class="confirm"><b>Удалить операцию?</b><div class="btnrow mt"><button class="btn ghost" data-act="ed-del-no">Отмена</button><button class="btn" data-act="ed-del-yes" style="background:var(--neg);color:#fff">Удалить</button></div></div>';
   h+='<div class="edbtns">'+(E.id||E.inbox?'':'<button class="btn ghost" data-act="ed-save" data-val="more">Продолжить</button>')+'<button class="btn" data-act="ed-save">Сохранить</button></div>';
@@ -931,6 +962,31 @@ function viewEditor(){
   }
   return h+'</div></div>';
   function tile(id,name,on){var c=C.cat[id];return '<button class="ctile'+(on?' on':'')+'" data-act="pick-cat" data-id="'+id+'" style="--cc:'+colorOf(topId(id))+'"><span class="ci">'+svgI(iconKey(c))+'</span><span class="cn">'+esc(splitName(name).label)+'</span></button>'}
+}
+/* подсказки для «Заметки» и «Описания»: похожие тексты из прошлых операций той же категории (с подкатегориями).
+   Порядок: насколько похоже → это же поле → эта же подкатегория → как часто → как недавно */
+function near1(a,b){ /* отличаются не больше чем на одну букву */
+  if(a===b)return true;var i=0,la=a.length,lb=b.length;if(Math.abs(la-lb)>1)return false;while(i<la&&i<lb&&a[i]===b[i])i++;
+  return a.slice(i+1)===b.slice(i+1)||a.slice(i)===b.slice(i+1)||a.slice(i+1)===b.slice(i);
+}
+function sugScore(v,q){
+  if(!q)return 0;if(v.indexOf(q)===0)return 0;var w=v.split(/[^a-zа-я0-9ўқғҳ']+/);
+  if(w.some(function(x){return x.indexOf(q)===0}))return 1;if(v.indexOf(q)>=0)return 2;
+  if(q.length>3&&w.concat(v).some(function(x){return near1(x.slice(0,q.length),q)||near1(x.slice(0,q.length+1),q)||near1(x.slice(0,q.length-1),q)}))return 3;
+  return -1;
+}
+function sugList(f){
+  var E=UI.editor,q=nrm(E[f]),top=topId(E.cat),of=f==='note'?'memo':'note',m={};
+  D.tx.forEach(function(t){if(t.type!==E.type||t.id===E.id||topId(t.cat)!==top)return;
+    [f,of].forEach(function(k){if(k===of&&!q)return;var v=String(t[k]||'').trim(),n=nrm(v);if(!n||n===q)return;
+      var o=m[n]||(m[n]={v:v,s:sugScore(n,q),own:0,sub:0,n:0,t:0});if(k===f)o.own=1;if(t.cat===E.cat)o.sub=1;o.n++;var at=U(t.date);if(at>=o.t){o.t=at;o.v=v}})});
+  return Object.keys(m).map(function(k){return m[k]}).filter(function(o){return o.s>=0})
+    .sort(function(a,b){return a.s-b.s||b.own-a.own||b.sub-a.sub||b.n-a.n||b.t-a.t}).slice(0,6).map(function(o){return o.v});
+}
+function sugShow(f){
+  document.querySelectorAll('#ed .sug').forEach(function(el){
+    var h='';if(UI.editor&&el.dataset.sug===f)h=UI.editor.cat?sugList(f).map(function(v){return '<button type="button" class="chip" data-act="sug" data-f="'+f+'" data-val="'+esc(v)+'">'+esc(v)+'</button>'}).join(''):'<span class="small">Выбери категорию — появятся подсказки из прошлых записей</span>';
+    el.innerHTML=h});
 }
 function edSave(more){
   var E=UI.editor,a=calcEval(E.expr);
@@ -1005,17 +1061,27 @@ function viewLimitToday(all){
   h+='</div>';
   if(missing.length)h+='<div class="card warn"><div class="wt">Не внесено: '+missing.length+' '+plural(missing.length,'день','дня','дней')+'</div><div class="chips">'+missing.slice(-8).reverse().map(function(x){return '<button class="chip" data-act="open-day" data-date="'+x.date+'">'+shortDate(x.date)+'</button>'}).join('')+'</div><p class="small">Пока в дне нет ни одной операции, его лимит считается неиспользованным. Если трат не было — внеси 0. Или включи «Дни без записей = 0» в настройках лимита.</p></div>';
   h+=backupNag();
-  h+='<div class="card"><div class="between"><span class="label">Период · '+range(p)+'</span><span class="label">день '+(i+1)+' из '+p.N+'</span></div><div class="mt">'+kv('Бюджет',fmt(p.limit))+(p.carryIn?kv('Перенос с прошлого',fmtS(p.carryIn),cls(p.carryIn)):'')+kv('Потрачено (в лимите)',fmt(p.spent))+kv('Осталось на период',fmt(p.bal),cls(p.bal),'total')+'</div><button class="link mt" data-act="open-carry">'+carryLbl()+'</button></div>';
+  h+='<div class="card"><div class="between"><span class="label">Период · '+range(p)+'</span><span class="label">день '+(i+1)+' из '+p.N+'</span></div><div class="mt">'+kv('Бюджет',fmt(p.limit))+(p.carryIn?kv('Перенос с прошлого',fmtS(p.carryIn),cls(p.carryIn)):'')+kv('Потрачено (в лимите)',fmt(p.spent))+kv('Осталось на период',fmt(p.bal),cls(p.bal),'total')+'</div></div>';
+  h+=carryCard(p);
   return h;
 }
 /* end-of-period lines: with full carry — as before; otherwise the period result and what goes on */
 function perEnd(p){
-  if(carryAll())return kv(p.final<0?'Недостаток перешёл':'Остаток перешёл',fmtS(p.final),cls(p.final),'total');
-  return kv(p.bal<0?'Перерасход за период':'Сэкономлено за период',fmtS(p.bal),cls(p.bal))+kv('Переходит дальше',p.next?fmtS(p.next):'0 · перенос выключен',cls(p.next),'total');
+  if(carryAll(p))return kv(p.final<0?'Недостаток перешёл':'Остаток перешёл',fmtS(p.final),cls(p.final),'total');
+  return kv(p.bal<0?'Перерасход за период':'Сэкономлено за период',fmtS(p.bal),cls(p.bal))+kv('Переходит дальше',p.next||!p.bal?fmtS(p.next):'0 · перенос выключен',cls(p.next),'total');
+}
+/* перенос в следующий период: переключатели только этого периода */
+function carryCard(p){
+  var st=D.limit,wk=st.mode==='week',nx=st.periods[p.idx+1],past=p.end<today();
+  function sw(k,title,sub){var on=!p[k];return '<div class="row"><span>'+title+'<br><small>'+sub+'</small></span><button class="sw'+(on?' on':'')+'" data-act="per-carry" data-val="'+k+'" data-idx="'+p.idx+'" role="switch" aria-checked="'+on+'" aria-label="'+title+'"></button></div>'}
+  return '<div class="card"><h3>Перенос на '+(wk?'следующую неделю':'следующий период')+'</h3><p class="small">Только для '+(wk?'недели ':'периода ')+range(p)+(nx?' → '+range(nx):'')+'.</p>'+
+    sw('np','Переносить остаток',p.np?'Неистраченное не перейдёт дальше':'Неистраченное прибавится к '+(wk?'следующей неделе':'следующему периоду'))+
+    sw('nm','Переносить недостаток',p.nm?'Перерасход не перейдёт дальше':'Перерасход вычтется из '+(wk?'следующей недели':'следующего периода'))+
+    (past?'':'<p class="small">'+(wk?'Следующая неделя начнётся с включённым переносом, для неё':'В следующем периоде перенос снова включён, для него')+' можно выбрать отдельно.</p>')+'</div>';
 }
 function viewNewPeriod(last){
   var t=today(),start=addDays(last.end,1),defEnd=addDays(start,last.N-1);if(defEnd<t)defEnd=t;
-  return '<div class="card"><div class="label">Период '+range(last)+' завершён</div><div class="mt">'+kv('Бюджет',fmt(last.limit))+(last.carryIn?kv('Перенос с прошлого',fmtS(last.carryIn),cls(last.carryIn)):'')+kv('Потрачено',fmt(last.spent))+perEnd(last,true)+'</div></div>'+
+  return '<div class="card"><div class="label">Период '+range(last)+' завершён</div><div class="mt">'+kv('Бюджет',fmt(last.limit))+(last.carryIn?kv('Перенос с прошлого',fmtS(last.carryIn),cls(last.carryIn)):'')+kv('Потрачено',fmt(last.spent))+perEnd(last,true)+'</div></div>'+carryCard(last)+
     '<div class="card"><div class="label">Новый период</div><div class="row"><span>Начало</span><b>'+shortDate(start)+'</b></div><div class="row"><span>Конец</span><input class="in" type="date" data-k="np-end" value="'+draft('np-end',defEnd)+'"></div><div class="row"><span>Сумма</span><input class="in" data-k="np-limit" data-money inputmode="numeric" value="'+money('np-limit',last.limit)+'"></div><button class="btn block mt" data-act="np-start">Начать период</button></div>';
 }
 function viewLimitHistory(all){
@@ -1024,6 +1090,7 @@ function viewLimitHistory(all){
   var p=all[UI.hist],isCur=p.start<=t&&t<=p.end,past=p.end<t,rows=p.rows.filter(function(r){return r.date<=t}).reverse();
   var h='<div class="navp" style="margin-top:0"><button class="icon" data-act="hist" data-val="-1" '+(UI.hist===0?'disabled':'')+' aria-label="Назад">'+I.l+'</button><div class="ttl"><b>'+range(p)+'</b><span>'+(isCur?'текущий период':past?'завершён':'ещё не начался')+'</span></div><button class="icon" data-act="hist" data-val="1" '+(UI.hist>=all.length-1?'disabled':'')+' aria-label="Вперёд">'+I.r+'</button></div>';
   h+='<div class="card">'+kv('Бюджет',fmt(p.limit)+' · '+fmt(p.rows[0].lim)+'/день')+(p.carryIn?kv('Перенос с прошлого',fmtS(p.carryIn),cls(p.carryIn)):'')+kv('Потрачено (в лимите)',fmt(p.spent))+(past?perEnd(p,true):kv('Осталось на период',fmt(p.bal),cls(p.bal),'total'))+'</div>';
+  h+=carryCard(p);
   if(!rows.length)return h+'<div class="card"><p class="small" style="margin:0">Дней пока нет.</p></div>';
   h+='<div class="card" style="padding:12px 10px"><div class="lhint" style="justify-content:space-between;padding:0 8px 8px"><span>День</span><span>Потрачено · остатки</span></div>'+rows.map(function(r){
     var it=(C.byDate[r.date]||[]).filter(function(x){return x.type==='exp'&&counts(x.cat)}),mid;
@@ -1737,7 +1804,7 @@ function syMerge(L,R){
   });
   Object.keys(lm).concat(Object.keys(rm)).forEach(function(k){mt[k]=Math.max(lm[k]||0,rm[k]||0)});M.mt=mt;
   var rNew=function(k){return (rm[k]||0)>(lm[k]||0)};
-  if(rNew('limit'))M.limit=R.limit;
+  if(rNew('limit')){M.limit=clone(R.limit);if(migCarry(M.limit))mt.limit++}
   if(rNew('pg'))M.pg=R.pg;
   ['zero','mcat','mname'].forEach(function(k){var a=L[k]||{},b=R[k]||{},o={};if(rNew(k)){Object.keys(a).forEach(function(x){o[x]=a[x]});Object.keys(b).forEach(function(x){o[x]=b[x]})}else{Object.keys(b).forEach(function(x){o[x]=b[x]});Object.keys(a).forEach(function(x){o[x]=a[x]})}M[k]=o});
   if(rNew('apc')&&R.apc&&R.apc.url){M.ap={};Object.keys(L.ap||{}).forEach(function(x){M.ap[x]=L.ap[x]});M.ap.url=R.apc.url;M.ap.key=R.apc.key}
@@ -1932,14 +1999,11 @@ function limitCard(){
     opt('week','<span data-act="lim-mode" data-val="week">Каждую неделю, с понедельника по воскресенье</span>')+
     opt('custom','<span data-act="lim-mode" data-val="custom">Свои даты</span><span class="dates"><label>с <input class="in dt" type="date" data-mode="custom" data-k="lim-start" value="'+draft('lim-start',p.start)+'"></label><label>по <input class="in dt" type="date" data-mode="custom" data-k="lim-end" value="'+draft('lim-end',p.end)+'"></label></span>')+
     '<button class="btn block mt2" data-act="lim-save">Сохранить</button><p class="small">Лимит на день и остатки пересчитаются за весь текущий период.</p></div>'+
-    '<div class="card" id="carry-card"><h3>Перенос и пустые дни</h3>'+limSw('noPlus','Переносить остатки','Неистраченное прибавляется к следующим дням')+
-    limSw('noMinus','Переносить недостаток','Перерасход вычитается из следующих дней')+
+    '<div class="card" id="carry-card"><h3>Перенос и пустые дни</h3>'+limSw('noPlus','Переносить остатки между днями','Неистраченное прибавляется к следующим дням')+
+    limSw('noMinus','Переносить недостаток между днями','Перерасход вычитается из следующих дней')+
     limSw('askEmpty','Дни без записей = 0','День без операций считается днём без расходов, «внести 0» не нужно')+
-    '<div class="label mt2">В следующий период</div>'+limSw('noNextPlus','Переносить остаток периода','Неистраченное за период переходит в следующий')+
-    limSw('noNextMinus','Переносить недостаток периода','Перерасход за период вычитается из следующего')+
-    '<p class="small">Первые два — перенос между днями (и между периодами тоже). Нижние два — только между периодами: каждый новый период начнётся с нуля. Применяется сразу.</p></div>';
+    '<p class="small">Применяется сразу. Перенос на следующую неделю или период включается на вкладке «Лимит» — отдельно для каждой недели. Если перенос остатков между днями выключен, остаток прошлой недели доступен только в первый день.</p></div>';
 }
-function carryLbl(){var st=D.limit;return 'Перенос: '+(carryAll()?'всё переносится':[st.noPlus?'остатки между днями — нет':'',st.noMinus?'недостаток между днями — нет':'',st.noNextPlus?'остаток в след. период — нет':'',st.noNextMinus?'недостаток в след. период — нет':''].filter(Boolean).join(', '))+' · изменить'}
 function limSw(k,title,sub){var on=!D.limit[k];return '<div class="row"><span>'+title+'<br><small>'+sub+'</small></span><button class="sw'+(on?' on':'')+'" data-act="lim-tog" data-val="'+k+'" aria-label="Вкл/выкл"></button></div>';
 }
 function viewAp(){
@@ -1985,7 +2049,7 @@ function ntGuide(){
   function st(t,b){return '<li><b>'+t+'</b>'+(b?'<div>'+b+'</div>':'')+'</li>'}
   h+='<p class="small">Банк (Uzum, TBC, Payme, Click, Humo, Uzcard…), Google Wallet или СМС присылают уведомление об оплате — маленькое приложение на телефоне пересылает его на ваш сервер, «Бюджет» достаёт сумму и магазин. Знакомый магазин записывается сам, новый ждёт категорию вверху «Операций». Приход денег, коды и отказы пропускаются.</p>';
   if(!on)return h+'<p class="small"><b>Сначала подключите сервер</b> (карточка выше), потом вернитесь сюда.</p></div>';
-  /* версия 17.17.4: своё Android-приложение «Оплаты в Бюджет» (android/, budget-pay.apk) — основной способ, MacroDroid — запасной */
+  /* версия 17.17.6: своё Android-приложение «Оплаты в Бюджет» (android/, budget-pay.apk) — основной способ, MacroDroid — запасной */
   h+=(ANDROID?'<a class="btn block mt" style="text-decoration:none" href="'+esc(ntApk())+'" download="budget-pay.apk">1. Скачать приложение</a><a class="btn block ghost mt" style="text-decoration:none" href="'+esc(ntLink())+'">2. Подключить</a>':
     '<p class="small"><b>Откройте этот экран на Android-телефоне</b> — там будут кнопки «Скачать приложение» и «Подключить».</p>');
   h+='<ol class="steps">'+
@@ -2456,13 +2520,16 @@ function tick(){checkUpdate();apSync();statsPing();wsSoon();if(++syTick%2===0)sy
 
 /* ================= actions ================= */
 var A={
-  tab:function(el){UI.tab=el.dataset.val;if(UI.tab==='per')UI.pgA=today();UI.sheet=null;UI.resetArm=false;UI.setView=null;UI.search=null;window.scrollTo(0,0)},
+  tab:function(el){UI.tab=el.dataset.val;if(UI.tab==='per')UI.pgA=today();UI.sheet=null;UI.resetArm=false;UI.setView=null;UI.search=null;UI.flt=null;window.scrollTo(0,0)},
   ov:function(el){UI.ov=el.dataset.val},
   month:function(el){UI.month=addMonths(UI.month,+el.dataset.val);UI.calSel=null},
   year:function(el){UI.year+=+el.dataset.val},
   'open-month':function(el){UI.month=el.dataset.val;UI.ov='days';window.scrollTo(0,0)},
   'cal-day':function(el){UI.calSel=el.dataset.date},
   search:function(){UI.search='';UI.focusK='search'},
+  flt:function(){if(UI.flt&&UI.ov==='days')UI.flt=null;else{UI.ov='days';UI.flt=UI.flt||{type:'',cat:'',q:''}}window.scrollTo(0,0)},
+  'flt-type':function(el){var F=UI.flt;if(!F)return;F.type=el.dataset.val;if(F.type&&F.cat&&C.cat[F.cat]&&C.cat[F.cat].type!==F.type)F.cat=''},
+  sug:function(el){var E=UI.editor;if(!E)return 'ov';E[el.dataset.f]=el.dataset.val;if(document.activeElement)document.activeElement.blur();return 'ov'},
   'search-close':function(){UI.search=null},
   add:function(el){var d=el.dataset.date||(UI.tab==='ops'&&UI.ov==='cal'&&UI.calSel?UI.calSel:today());openEditor({date:d});UI.sheet=null;return 'ov'},
   'edit-tx':function(el){openEditor({id:el.dataset.id});return 'ov'},
@@ -2559,7 +2626,8 @@ var A={
     st.periods.push({start:start,end:e,limit:L});delete UI.d['np-end'];delete UI.d['np-limit'];persist();toast('Новый период начат');
   },
   'lim-mode':function(el){UI.d['lim-mode']=el.dataset.val},
-  'lim-tog':function(el){var k=el.dataset.val;if(D.limit[k])delete D.limit[k];else D.limit[k]=true;rebuild();persist()},
+  'lim-tog':function(el){var k=el.dataset.val;D.limit.cv=1;if(D.limit[k])delete D.limit[k];else D.limit[k]=true;rebuild();persist()},
+  'per-carry':function(el){var p=D.limit.periods[+el.dataset.idx],k=el.dataset.val;if(!p||k!=='np'&&k!=='nm')return;if(p[k])delete p[k];else p[k]=1;delete p.cf;persist()},
   'lim-save':function(){
     var st=D.limit,all=compute(),loc=locate(all,today()),p=loc.cur||loc.ended||all[all.length-1],ps=st.periods,i=p.idx,sp=ps[i],mode=draft('lim-mode',st.mode);
     var L=+digits(draft('lim-sum',String(sp.limit)));if(!L){toast('Введи сумму на период');return}
@@ -2631,7 +2699,6 @@ var A={
     if(a>(g.saved||0)){toast('В цели только '+fmt(g.saved||0));return}g.saved-=a;delete UI.d['ga-'+g.id];persist();toast('Возвращено '+fmt(a))},
   'g-del':function(el){var id=el.dataset.id;if(UI.gDel!==id){UI.gDel=id;return}D.goals=D.goals.filter(function(x){return x.id!==id});UI.gDel=null;UI.gOpen=null;persist();toast('Цель убрана')},
   'open-lim':function(){UI.setView='lim';window.scrollTo(0,0)},
-  'open-carry':function(){UI.tab='settings';UI.setView='lim';UI.d={};setTimeout(function(){var e=document.getElementById('carry-card');if(e)e.scrollIntoView()},50)},
   'open-imp':function(){UI.setView='imp';window.scrollTo(0,0)},
   'open-bak':function(){UI.setView='bak';window.scrollTo(0,0)},
   'open-trim':function(){UI.setView='trim';UI.trimArm=false;if(!UI.d.trimDate)UI.d.trimDate=mkOf(today())+'-01';window.scrollTo(0,0)},
@@ -2739,9 +2806,10 @@ function hideTip(){tipEl.classList.remove('show')}
 window.addEventListener('scroll',hideTip,{passive:true});
 document.addEventListener('input',function(e){
   var el=e.target;
-  if(el.dataset&&el.dataset.e&&UI.editor){UI.editor[el.dataset.e]=el.value;return}
+  if(el.dataset&&el.dataset.e&&UI.editor){UI.editor[el.dataset.e]=el.value;sugShow(el.dataset.e);return}
   var k=el.dataset&&el.dataset.k;if(!k)return;
   if(k==='search'){UI.search=el.value;render();return}
+  if(k==='fltq'){if(UI.flt){UI.flt.q=el.value;render()}return}
   if(k==='rpq'){rpc().q=el.value;rpcSave();UI.focusK='rpq';render();return}
   if(el.hasAttribute('data-money')){var d=digits(el.value).slice(0,12);UI.d[k]=d;var f=d===''?'':nf.format(+d);if(el.value!==f)el.value=f}else UI.d[k]=el.value;
   if(k==='rpmin'){rpc().min=+UI.d[k]||0;rpcSave();UI.focusK='rpmin';render()}
@@ -2750,14 +2818,18 @@ document.addEventListener('input',function(e){
 document.addEventListener('change',function(e){
   var el=e.target;
   if(el.dataset&&el.dataset.e==='date'&&UI.editor){UI.editor.date=el.value||today();return}
+  if(el.dataset&&el.dataset.flt&&UI.flt){UI.flt.cat=el.value;render();return}
   if(el.dataset&&el.dataset.rp&&isDate(el.value)){if(el.dataset.rp==='from')UI.rFrom=el.value;else UI.rTo=el.value;render();return}
   if(el.dataset&&el.dataset.file&&el.files&&el.files[0]){handleFile(el.dataset.file,el.files[0]);el.value=''}
   if(el.dataset&&el.dataset.pu){PU[el.dataset.pu]=+el.value;puSave();puUpdSoon();render()}
 });
 document.addEventListener('focusin',function(e){var m=e.target.dataset&&e.target.dataset.mode;if(m){UI.d['lim-mode']=m;document.querySelectorAll('.opt').forEach(function(o){o.classList.toggle('on',o.dataset.opt===m)})}});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&UI.lock){if(e.target.dataset.k==='rec-in')recCheck();else if(e.target.dataset.k==='rec2')recSave()}});
-document.addEventListener('focusin',function(e){var ed=document.getElementById('ed');if(ed&&e.target.matches&&e.target.matches('[data-e="note"],[data-e="memo"]'))ed.classList.add('typing')});
-document.addEventListener('focusout',function(e){var ed=document.getElementById('ed');if(ed&&e.target.matches&&e.target.matches('[data-e="note"],[data-e="memo"]'))setTimeout(function(){var a=document.activeElement;if(!(a&&a.matches&&a.matches('[data-e="note"],[data-e="memo"]')))ed.classList.remove('typing')},50)});
+document.addEventListener('focusin',function(e){var ed=document.getElementById('ed');if(ed&&e.target.matches&&e.target.matches('[data-e="note"],[data-e="memo"]')){ed.classList.add('typing');sugShow(e.target.dataset.e);
+  setTimeout(function(){var b=document.querySelector('#ed .sug:not(:empty)');if(b)b.scrollIntoView({block:'nearest'})},300)}});
+/* нажатие на подсказку не должно убирать фокус с поля раньше времени */
+document.addEventListener('mousedown',function(e){if(e.target.closest&&e.target.closest('[data-act="sug"]'))e.preventDefault()});
+document.addEventListener('focusout',function(e){var ed=document.getElementById('ed');if(ed&&e.target.matches&&e.target.matches('[data-e="note"],[data-e="memo"]'))setTimeout(function(){var a=document.activeElement;if(!(a&&a.matches&&a.matches('[data-e="note"],[data-e="memo"]'))){ed.classList.remove('typing');sugShow(null)}},50)});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.matches&&e.target.matches('[data-e]')){e.target.blur()}});
 document.addEventListener('keydown',function(e){var t=e.target;if(e.key==='Enter'&&t.dataset&&t.dataset.pg){e.preventDefault();UI.focusK=t.dataset.k;if(pgAdd(t.dataset.pg,t.dataset.k))render()}});
 
@@ -2774,7 +2846,7 @@ document.addEventListener('keydown',function(e){
     if(k==='Enter'){e.preventDefault();if(E.panel==='calc'||!E.panel&&!E.cat){A.key({dataset:{val:'next'}});renderOv()}else if(edSave(false))render();else renderOv();return}
     if(/^\d$/.test(k)||map[k]){if(E.panel!=='calc'){E.panel='calc'}e.preventDefault();A.key({dataset:{val:/^\d$/.test(k)?k:map[k]}});renderOv()}
     return}
-  if(k==='Escape'){if(UI.catEdit){UI.catEdit=null;renderOv()}else if(UI.sheet){UI.sheet=null;renderOv()}else if(UI.search!==null){UI.search=null;render()}else if(UI.sShop){UI.sShop=null;render()}else if(UI.sCat){UI.sCat=null;render()}else if(UI.setView){UI.setView=null;render()}return}
+  if(k==='Escape'){if(UI.catEdit){UI.catEdit=null;renderOv()}else if(UI.sheet){UI.sheet=null;renderOv()}else if(UI.search!==null){UI.search=null;render()}else if(UI.flt&&UI.tab==='ops'){UI.flt=null;render()}else if(UI.sShop){UI.sShop=null;render()}else if(UI.sCat){UI.sCat=null;render()}else if(UI.setView){UI.setView=null;render()}return}
   if(UI.catEdit||UI.sheet||!UI.loaded||!D||!D.cats.length)return;
   if(k==='n'||k==='N'||k==='т'||k==='Т'||k==='+'){e.preventDefault();A.add({dataset:{}});renderOv();return}
   if(k==='/'||k==='.'){e.preventDefault();UI.tab='ops';UI.setView=null;A.search();render();return}
@@ -2795,7 +2867,7 @@ document.addEventListener('paste',function(e){
    Пока открыто что-то закрываемое — в истории лежит одна запись-заглушка; «назад» закрывает верхний слой (как Esc) и ставит заглушку снова.
    На главном экране («Операции») заглушки нет — «назад» выходит из приложения, как принято на Android. */
 var HG=false,HGskip=false;
-function canBack(){return !!(UI.loaded&&D&&D.cats.length&&(UI.editor||UI.catEdit||UI.sheet||UI.report||UI.search!==null||UI.sShop||UI.sCat||UI.setView||UI.tab!=='ops'))}
+function canBack(){return !!(UI.loaded&&D&&D.cats.length&&(UI.editor||UI.catEdit||UI.sheet||UI.report||UI.search!==null||UI.flt||UI.sShop||UI.sCat||UI.setView||UI.tab!=='ops'))}
 function hgArm(){
   if(!TOUCH||HGskip)return;var cb=canBack();
   try{if(cb&&!HG){history.pushState({bg:1},'');HG=true}else if(!cb&&HG){HG=false;HGskip=true;history.back()}}catch(e){}
@@ -2807,6 +2879,7 @@ function backStep(){
   if(UI.sheet){UI.sheet=null;return 'ov'}
   if(UI.report)UI.report=null;
   else if(UI.search!==null)UI.search=null;
+  else if(UI.flt&&UI.tab==='ops')UI.flt=null;
   else if(UI.sShop)UI.sShop=null;
   else if(UI.sCat)UI.sCat=null;
   else if(UI.setView)UI.setView=null;
