@@ -7,6 +7,8 @@
 //                 Ключ — заголовок X-Key или ?key= в адресе.
 //   POST /notif — Android (MacroDroid): текст уведомления банка / Google Wallet / СМС простым текстом
 //                 (строки: приложение, заголовок, текст) или {app, title, text}; разбирает приложение.
+//                 «Оплаты в Бюджет» (android/) добавляет t — время уведомления (могло ждать интернета) и id —
+//                 постоянный номер: повтор той же отправки не создаёт вторую запись.
 //   GET  /list  — приложение забирает платежи
 //   POST /ack   — приложение подтверждает {ids:[...]}, записи удаляются
 //   POST /rekey — замена ключа {key: новый} (с текущим ключом в X-Key)
@@ -178,8 +180,9 @@ export default {
       const b = await body(req);
       const n = (b.app || b.title ? [b.app, b.title, b.text].map(x => String(x ?? '').trim()).join('\n') : String(b.text ?? '')).trim().slice(0, 2000);
       if (!n) { await log(env, { ev: 'notif-empty', note: 'пустой текст' }); return json({ error: 'empty' }, 400); }
-      const t = Date.now(), id = 'n' + t.toString(36) + crypto.randomUUID().slice(0, 6);
-      await env.QUEUE.put('tx:' + id, JSON.stringify({ id, t, n }), { expirationTtl: 60 * 60 * 24 * 30 });
+      const r = Date.now(), t = +b.t > r - 30 * 864e5 && +b.t < r + 6e4 ? Math.floor(+b.t) : r;
+      const id = /^n[a-z0-9]{8,30}$/.test(b.id) ? b.id : 'n' + r.toString(36) + crypto.randomUUID().slice(0, 6);
+      await env.QUEUE.put('tx:' + id, JSON.stringify({ id, t, r, n }), { expirationTtl: 60 * 60 * 24 * 30 });
       await log(env, { ev: 'notif', id, len: n.length, sum: receiptAmt(n) });
       return json({ ok: true, id });
     }
@@ -195,7 +198,7 @@ export default {
       if (!sum) return json({ error: 'no summary' }, 404);
       const list = await env.QUEUE.list({ prefix: 'tx:' });
       const items = (await Promise.all(list.keys.map(k => env.QUEUE.get(k.name, 'json')))).filter(Boolean);
-      const fresh = items.filter(it => it.t > (sum.t || 0));
+      const fresh = items.filter(it => (it.r || it.t) > (sum.t || 0));
       const a = it => amt(it.amount) || (it.text || it.n ? receiptAmt(it.text || it.n) : 0);
       sum.pend = { n: fresh.length, sum: fresh.reduce((s, it) => s + a(it), 0), items: fresh.map(it => ({ t: it.t, a: a(it) })) };
       return json(sum);
