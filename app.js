@@ -1,7 +1,7 @@
 /* Мой бюджет — учёт доходов/расходов + дневной лимит. Данные хранятся только на этом устройстве. */
 (function(){
 'use strict';
-var APP_VERSION='17.17.5'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
+var APP_VERSION='17.17.7'; /* = version in version.json and CACHE in sw.js. После 17 — 17.1 … 17.17, затем 17.17.1 */
 /* сравнение версий вида 15, 17.1, 17.17.1: <0, 0, >0 */
 /* версия для компьютера: окно шире 1024 px — боковое меню, две колонки, окна по центру, клавиатура */
 var DESK=false,TOUCH=!!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),ANDROID=/Android/i.test(navigator.userAgent);
@@ -728,10 +728,14 @@ function txRow(t,opts){
     '<div class="tmid"><b>'+esc(title)+'</b>'+(sub||tag?'<span>'+esc(sub)+(tag?(sub?' · ':'')+tag:'')+'</span>':'')+'</div>'+
     '<div class="tamt '+(t.type==='inc'?'pos':x?'mut':'')+'">'+(t.type==='inc'?'+':x?'→ ':'')+fmt(t.amount)+'</div></div>';
 }
+/* шапка дня: нажатие на число — новая операция с этой датой */
+function dayBtn(date){
+  var p=P(date);
+  return '<button class="dadd" data-act="add" data-date="'+date+'" aria-label="Новая операция, '+shortDate(date)+'"'+(DESK?' title="Новая операция с этой датой"':'')+'><span class="dnum">'+p.d+'</span><span class="dwd"><span class="wdb">'+WD[wdi(date)]+'</span><br>'+MON[p.m-1].toLowerCase()+' '+p.y+'</span></button>';
+}
 function dayGroup(date,list){
   var inc=0,exp=0;list.forEach(function(t){if(isInc(t))inc+=t.amount;else if(isExp(t))exp+=t.amount});
-  var p=P(date);
-  return '<div class="dgroup"><div class="dhead"><div class="dnum">'+p.d+'</div><div class="dwd"><span class="wdb">'+WD[wdi(date)]+'</span><br>'+MON[p.m-1].toLowerCase()+' '+p.y+'</div><div class="dsum">'+
+  return '<div class="dgroup"><div class="dhead">'+dayBtn(date)+'<div class="dsum">'+
     (inc?'<span class="pos">+'+fmt(inc)+'</span>':'')+(exp?'<span>−'+fmt(exp)+'</span>':'')+'</div></div>'+
     list.map(function(t){return txRow(t)}).join('')+'</div>';
 }
@@ -888,7 +892,7 @@ function viewCal(r){
     cells+='<button class="cc'+(d===t?' today':'')+(d===sel?' sel':'')+(wdi(d)===6?' wk7':'')+'" data-act="cal-day" data-date="'+d+'"><b>'+(j+1)+'</b>'+(inc?'<i class="pos">+'+fmtK(inc)+'</i>':'')+(exp?'<i class="e">'+fmtK(exp)+'</i>':'')+'</button>';
   }
   var h='<div class="cal"><div class="cwd">'+WD.map(function(w){return '<span>'+w+'</span>'}).join('')+'</div><div class="cgrid">'+cells+'</div></div>';
-  if(sel){var list=C.byDate[sel]||[];h+=list.length?dayGroup(sel,list):'<div class="dgroup"><div class="dhead"><div class="dnum">'+P(sel).d+'</div><div class="dwd"><span class="wdb">'+WD[wdi(sel)]+'</span></div></div><div class="empty" style="padding:18px">Операций нет</div></div>'}
+  if(sel){var list=C.byDate[sel]||[];h+=list.length?dayGroup(sel,list):'<div class="dgroup"><div class="dhead">'+dayBtn(sel)+'</div><div class="empty" style="padding:18px">Операций нет</div></div>'}
   return h;
 }
 function viewMonths(){
