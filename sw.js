@@ -1,7 +1,7 @@
 // Офлайн-кэш: приложение открывается без интернета.
 // Новая версия ставится кнопкой «Обновить» в настройках (её показывает version.json).
-const CACHE = 'budget-v17.17.9';
-const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './sql-wasm.js', './sql-wasm.wasm'];
+const CACHE = 'budget-v17.17.10';
+const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './icon-mask-192.png', './icon-mask-512.png', './sql-wasm.js', './sql-wasm.wasm'];
 
 self.addEventListener('install', e => {
   // cache:'reload' — брать файлы с сервера, а не из HTTP-кэша браузера
